@@ -29,6 +29,9 @@ public class Mascota {
     @Column(name = "edad", nullable = false)
     private Integer edad;
 
+    @Transient
+    private String fotoUrl;
+
     public Mascota() {
     }
 
@@ -86,5 +89,13 @@ public class Mascota {
 
     public void setEdad(Integer edad) {
         this.edad = edad;
+    }
+
+    public String getFotoUrl() {
+        return fotoUrl;
+    }
+
+    public void setFotoUrl(String fotoUrl) {
+        this.fotoUrl = fotoUrl;
     }
 }

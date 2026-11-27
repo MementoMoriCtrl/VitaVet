@@ -90,10 +90,11 @@
         if (name) name.textContent = mascota.nombre.trim();
         if (detail) detail.textContent = `${mascota.tipo} · ${mascota.raza} · ${mascota.edad} años`;
         if (image) {
-          image.src = mascotaImages[normalizedName]
+          const fallback = mascotaImages[normalizedName]
             || fallbackImages[normalizedType]
             || fallbackImages.default;
-          image.alt = `${mascota.nombre.trim()}, ${mascota.raza}`;
+          window.VitaVetPetPhotos?.setImage(image, mascota.fotoUrl, fallback,
+            `${mascota.nombre.trim()}, ${mascota.raza}`);
         }
         return card;
       });

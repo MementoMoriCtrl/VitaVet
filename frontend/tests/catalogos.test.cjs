@@ -81,7 +81,7 @@ for (const esMascota of [true, false]) {
       : { form: "veterinarianForm", table: "veterinariansTableBody", nuevo: "newVeterinarianButton", mensaje: "veterinarianCatalogMessage" };
     const existente = esMascota
       ? { idMascota: 1, idUsuario: 8, nombre: "Luna", tipo: "Perro", raza: "Mestiza", sexo: "Hembra", edad: 4 }
-      : { idVeterinario: 1, nombre: "Ana", apellido: "Vega", especialidad: "Medicina interna", correo: "ana@example.com", telefono: "987654321" };
+      : { idVeterinario: 1, nombre: "Ana", apellido: "Vega", especialidad: "Medicina interna", correo: "ana@example.com", telefono: "987654321", fotoUrl: "../assets/images/veterinarios/ana-vega.png" };
     const requests = [];
     const fetch = async (url, options = {}) => {
       requests.push({ url, options });
@@ -89,7 +89,8 @@ for (const esMascota of [true, false]) {
       if (url.includes("/catalogos/")) {
         const etiqueta = url.endsWith("tipos-animal") ? "Perro" : url.endsWith("sexos") ? "Hembra" : "Medicina interna";
         data = [{ id: 1, etiqueta }];
-      } else if (url.endsWith("/usuarios")) data = [{ idUsuario: 8, rol: "CLIENTE", nombre: "Cliente" }];
+      } else if (url.endsWith("/fotos")) data = { fotoUrl: "../assets/images/veterinarios/ana-vega.png" };
+      else if (url.endsWith("/usuarios")) data = [{ idUsuario: 8, rol: "CLIENTE", nombre: "Cliente" }];
       else data = url.endsWith("/1") ? existente : [existente];
       return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data };
     };
@@ -103,15 +104,30 @@ for (const esMascota of [true, false]) {
     };
     const form = select(`#${ids.form}`);
     form.elements = Object.fromEntries(["nombre", "apellido", "tipo", "sexo", "raza", "edad", "idUsuario", "especialidad", "correo", "telefono"].map((key) => [key, node()]));
+    if (!esMascota) {
+      form.elements.foto = node();
+      form.elements.foto.files = [];
+      form.elements.fotoUrl = node();
+    }
     form.querySelector = select;
-    form.reset = () => Object.values(form.elements).forEach((input) => { input.value = ""; });
+    form.reset = () => Object.values(form.elements).forEach((input) => {
+      input.value = "";
+      if (input === form.elements.foto) input.files = [];
+    });
     context.document = { querySelector: select, createElement: node };
     context.URLSearchParams = URLSearchParams;
+    context.FormData = class { append() {} };
     vm.runInContext(source(`admin-${recurso}.js`), context);
     await tick();
     select(`#${ids.nuevo}`).listeners.click();
     await tick();
     assert.equal(form.querySelector('[type="submit"]').disabled, false);
+    if (!esMascota) {
+      await form.listeners.submit({ preventDefault() {} });
+      assert.equal(requests.some((r) => r.options.method === "POST" && r.url.endsWith("/veterinarios")), false,
+        "la creación sin foto debe detenerse");
+      form.elements.foto.files = [{ name: "ana.png", type: "image/png" }];
+    }
     Object.entries(existente).forEach(([key, value]) => {
       if (form.elements[key]) form.elements[key].value = String(value);
     });
@@ -128,6 +144,10 @@ for (const esMascota of [true, false]) {
     const put = requests.find((r) => r.options.method === "PUT");
     assert.ok(put.url.endsWith(`/${recurso}/1`));
     assert.equal(JSON.parse(put.options.body)[esMascota ? "sexo" : "especialidad"], esMascota ? "Hembra" : "Texto libre fuera del catalogo");
-    if (!esMascota) assert.equal(requests.filter((r) => r.url.includes("/catalogos/")).length, 0);
+    if (!esMascota) {
+      assert.equal(requests.filter((r) => r.url.endsWith("/fotos")).length, 1, "solo la creación debe subir la foto seleccionada");
+      assert.equal(JSON.parse(put.options.body).fotoUrl, existente.fotoUrl, "la edición sin archivo debe conservar fotoUrl");
+      assert.equal(requests.filter((r) => r.url.includes("/catalogos/")).length, 0);
+    }
   });
 }

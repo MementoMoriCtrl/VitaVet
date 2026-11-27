@@ -2290,32 +2290,12 @@ input:focus {
 }
 
 .booking-veterinarian-photo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 4.5rem;
-  height: 4.5rem;
-  border-radius: 50%;
-  color: var(--color-surface);
-  font-family: var(--font-heading);
-  font-size: var(--font-size-lg);
-  font-weight: 700;
-}
-
-.booking-veterinarian-photo-valeria {
-  background-color: var(--color-primary);
-}
-
-.booking-veterinarian-photo-sebastian {
-  background-color: #527f78;
-}
-
-.booking-veterinarian-photo-andrea {
-  background-color: #7d9d91;
-}
-
-.booking-veterinarian-photo-carlos {
-  background-color: #3f625d;
+  display: block;
+  width: 5.5rem;
+  height: 5.5rem;
+  border-radius: 0.75rem;
+  object-fit: cover;
+  background-color: var(--color-primary-light);
 }
 
 .booking-veterinarian-info {
@@ -2486,6 +2466,54 @@ input:focus {
   border-color: var(--color-primary);
   background-color: var(--color-primary-light);
   color: var(--color-primary);
+}
+
+.booking-time-grid {
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+}
+
+.booking-time-choice.is-occupied,
+.booking-time-choice:disabled {
+  border-color: #e7a3a3;
+  background-color: #fff0f0;
+  color: #a32626;
+  cursor: not-allowed;
+  opacity: 1;
+}
+
+.booking-time-choice.is-occupied:hover,
+.booking-time-choice:disabled:hover {
+  border-color: #e7a3a3;
+  background-color: #fff0f0;
+  color: #a32626;
+}
+
+.booking-time-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-top: 0.75rem;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.booking-time-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.booking-time-legend-dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border: 1px solid #6aaf83;
+  border-radius: 50%;
+  background-color: #e9f7ed;
+}
+
+.booking-time-legend-dot.is-occupied {
+  border-color: #e7a3a3;
+  background-color: #fff0f0;
 }
 
 .booking-choice-day {

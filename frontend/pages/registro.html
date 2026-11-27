@@ -172,6 +172,28 @@
               </div>
             </div>
 
+            <div class="form-group">
+              <label class="form-label" for="perfil">Perfil</label>
+              <select class="form-select" id="perfil" name="perfil" aria-describedby="perfilInfo">
+                <option value="CLIENTE" selected>Cliente</option>
+                <option value="ADMIN">Administrador</option>
+              </select>
+              <small id="perfilInfo" aria-live="polite" hidden>
+                Las cuentas de administrador son asignadas exclusivamente por la administración de VitaVet. El registro público crea una cuenta de cliente.
+              </small>
+            </div>
+
+            <div class="form-group">
+              <label class="form-label" for="estado">Estado</label>
+              <select class="form-select" id="estado" name="estado" aria-describedby="estadoInfo">
+                <option value="ACTIVO">Activo</option>
+                <option value="PENDIENTE" selected>Pendiente</option>
+              </select>
+              <small id="estadoInfo">
+                Las cuentas nuevas requieren aprobación de VitaVet y se registran como pendientes, independientemente del estado seleccionado.
+              </small>
+            </div>
+
             <label class="form-check register-terms" for="terms">
               <input
                 id="terms"

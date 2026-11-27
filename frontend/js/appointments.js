@@ -161,23 +161,55 @@
     showMessage(errorState, message, link);
   };
 
-  // El dashboard conserva la compatibilidad con el registro local de la cita recién creada.
-  const renderDashboardAppointment = () => {
+  // La API aplica el filtro de propiedad por usuario autenticado; la tarjeta usa
+  // esa respuesta para incluir también las citas registradas desde administración.
+  const renderDashboardAppointment = async () => {
     const card = document.querySelector(".appointment-card");
     if (!card) return;
-    const monthNames = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
-    const upcoming = readAppointments().map((appointment) => {
-      const dateMatch = /^(\d{1,2}) ([a-záéíóú]+) (\d{4})$/i.exec(appointment.date || "");
-      const timeMatch = /^(\d{1,2}):(\d{2}) (AM|PM)$/i.exec(appointment.time || "");
-      if (!dateMatch || !timeMatch || !appointment.service || !appointment.veterinarian) return null;
-      const month = monthNames.indexOf(dateMatch[2].toLocaleLowerCase("es"));
-      let hour = Number(timeMatch[1]);
-      if (timeMatch[3].toUpperCase() === "PM" && hour < 12) hour += 12;
-      if (timeMatch[3].toUpperCase() === "AM" && hour === 12) hour = 0;
-      const date = new Date(Number(dateMatch[3]), month, Number(dateMatch[1]), hour, Number(timeMatch[2]));
-      if (month < 0 || date <= new Date() || !["programada", "confirmada"].includes(String(appointment.status || "").toLocaleLowerCase("es"))) return null;
-      return { appointment, date };
-    }).filter(Boolean).sort((a, b) => a.date - b.date)[0]?.appointment;
+    let upcoming = null;
+    try {
+      const appointments = await fetchJson("/citas");
+      if (!Array.isArray(appointments)) throw new Error("Respuesta de citas no válida.");
+      const catalogs = await Promise.all(["mascotas", "servicios", "veterinarios"].map(async (endpoint) => {
+        try {
+          const result = await fetchJson(`/${endpoint}`);
+          return Array.isArray(result) ? result : [];
+        } catch {
+          return [];
+        }
+      }));
+      const [pets, services, vets] = catalogs;
+      upcoming = appointments.map((appointment) => {
+        const status = String(appointment.estado || "").normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "").trim().toLocaleUpperCase("es");
+        const dateMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(appointment.fecha || ""));
+        const timeMatch = /^(\d{2}):(\d{2})/.exec(String(appointment.hora || ""));
+        if (status !== "PROGRAMADA" || !dateMatch || !timeMatch) return null;
+        const [, year, month, day] = dateMatch;
+        // fecha/hora son valores de calendario locales, no instantes UTC.
+        const date = new Date(Number(year), Number(month) - 1, Number(day), Number(timeMatch[1]), Number(timeMatch[2]));
+        if (date <= new Date()) return null;
+        const pet = nameById(Array.isArray(pets) ? pets : [], appointment.idMascota, "idMascota");
+        const service = nameById(Array.isArray(services) ? services : [], appointment.idServicio, "idServicio");
+        const vet = nameById(Array.isArray(vets) ? vets : [], appointment.idVeterinario, "idVeterinario");
+        return {
+          idCita: appointment.idCita,
+          petName: pet?.nombre || "No disponible",
+          petDescription: pet ? petDescription(pet) : "Mascota",
+          petImage: petImage(pet),
+          petPhotoUrl: pet?.fotoUrl || "",
+          service: service?.nombre || "No disponible",
+          veterinarian: vet ? [vet.nombre, vet.apellido].filter(Boolean).join(" ") || "No disponible" : "No disponible",
+          date: dateLabel(appointment.fecha),
+          time: timeLabel(appointment.hora),
+          price: formatPrice(service?.precio),
+          status: appointment.estado,
+          dateValue: date
+        };
+      }).filter(Boolean).sort((a, b) => a.dateValue - b.dateValue)[0] || null;
+    } catch {
+      upcoming = null;
+    }
     const topLine = card.querySelector(".appointment-topline");
     const meta = card.querySelector(".appointment-meta");
     const message = card.querySelector(".appointment-actions .appointment-detail-value");
@@ -199,8 +231,8 @@
     if (patient) patient.textContent = upcoming.petName || upcoming.pet || "No disponible";
     if (patientType) patientType.textContent = upcoming.petDescription || "Mascota";
     if (image) {
-      image.src = `../assets/images/mascotas/${upcoming.petImage || "milo.jpg"}`;
-      image.alt = patient?.textContent || "Mascota";
+      window.VitaVetPetPhotos?.setImage(image, upcoming.petPhotoUrl,
+        `../assets/images/mascotas/${upcoming.petImage || "milo.jpg"}`, patient?.textContent || "Mascota");
     }
     const badge = card.querySelector(".appointment-topline .confirmed");
     if (badge) badge.textContent = upcoming.status || "Programada";

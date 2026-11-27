@@ -22,6 +22,49 @@ test("placeholders exactos sin valores precargados ni nombre de usuario público
   assert.doesNotMatch(html, /(?:id|name)="nombreUsuario"/);
 });
 
+test("Perfil y Estado muestran ambas opciones habilitadas y sus valores predeterminados", () => {
+  const html = fs.readFileSync(path.join(__dirname, "../pages/registro.html"), "utf8");
+  for (const [id, opciones, predeterminado] of [
+    ["perfil", [["CLIENTE", "Cliente"], ["ADMIN", "Administrador"]], "CLIENTE"],
+    ["estado", [["ACTIVO", "Activo"], ["PENDIENTE", "Pendiente"]], "PENDIENTE"]
+  ]) {
+    const select = html.match(new RegExp(`<select\\b[^>]*id="${id}"[^>]*>[\\s\\S]*?</select>`))[0];
+    assert.doesNotMatch(select, /\b(?:disabled|hidden)\b/);
+    assert.equal((select.match(/<option\b/g) || []).length, 2);
+    for (const [value, label] of opciones) {
+      assert.match(select, new RegExp(`<option value="${value}"${value === predeterminado ? " selected" : ""}>${label}</option>`));
+    }
+    assert.ok(html.includes(`for="${id}"`));
+    assert.ok(select.includes(`aria-describedby="${id}Info"`));
+  }
+  assert.match(html, /Las cuentas nuevas requieren aprobación de VitaVet/);
+  assert.match(html, /asignadas exclusivamente por la administración de VitaVet/);
+});
+
+test("seleccionar Administrador muestra el aviso y volver a Cliente lo oculta", () => {
+  const form = formulario(() => assert.fail("No debe enviar datos"));
+  assert.equal(form.element("#perfilInfo").hidden, true);
+  form.element("#perfil").value = "ADMIN";
+  form.element("#perfil").listeners.change();
+  assert.equal(form.element("#perfilInfo").hidden, false);
+  form.element("#perfil").value = "CLIENTE";
+  form.element("#perfil").listeners.change();
+  assert.equal(form.element("#perfilInfo").hidden, true);
+});
+
+test("seleccionar Administrador y Activo permite enviar sin incluir privilegios", async () => {
+  let body;
+  const form = formulario(async (url, options) => {
+    body = JSON.parse(options.body);
+    return { status: 201 };
+  });
+  form.element("#perfil").value = "ADMIN";
+  form.element("#estado").value = "ACTIVO";
+  await form.submit();
+  assert.equal(form.window.location.href, "login.html");
+  for (const campo of ["rol", "perfil", "estado"]) assert.equal(Object.hasOwn(body, campo), false);
+});
+
 function formulario(fetch) {
   const elements = new Map();
   const element = (selector) => {

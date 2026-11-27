@@ -9,6 +9,7 @@
   const dialog = document.querySelector("#veterinarianDialog");
   const form = document.querySelector("#veterinarianForm");
   const title = document.querySelector("#veterinarianDialogTitle");
+  const photoPreview = document.querySelector("#veterinarianFormPhotoPreview");
   let veterinarians = [];
   let editingId = null;
 
@@ -28,12 +29,13 @@
 
   const request = async (path, options = {}) => {
     let response;
+    const isFormData = typeof FormData !== "undefined" && options.body instanceof FormData;
     try {
       response = await fetch(`http://localhost:8080/api/veterinarios${path}`, {
         ...options,
         headers: {
           Authorization: `Bearer ${token}`,
-          ...(options.body ? { "Content-Type": "application/json" } : {}),
+          ...(options.body && !isFormData ? { "Content-Type": "application/json" } : {}),
           ...options.headers
         }
       });
@@ -69,13 +71,26 @@
 
   const renderVeterinarians = () => {
     if (!veterinarians.length) {
-      tableBody.innerHTML = '<tr><td colspan="7" class="admin-table-message">No hay veterinarios registrados.</td></tr>';
+      tableBody.innerHTML = '<tr><td colspan="8" class="admin-table-message">No hay veterinarios registrados.</td></tr>';
       return;
     }
     const rows = veterinarians.map((veterinarian) => {
       const row = document.createElement("tr");
+      addCell(row, veterinarian.idVeterinario);
+      const photoCell = document.createElement("td");
+      if (veterinarian.fotoUrl) {
+        const image = document.createElement("img");
+        image.className = "admin-veterinarian-photo";
+        image.src = veterinarian.fotoUrl;
+        image.alt = `Fotografía de ${veterinarian.nombre} ${veterinarian.apellido}`;
+        image.loading = "lazy";
+        image.addEventListener("error", () => { image.hidden = true; });
+        photoCell.append(image);
+      } else {
+        photoCell.textContent = "Sin fotografía";
+      }
+      row.append(photoCell);
       [
-        veterinarian.idVeterinario,
         veterinarian.nombre,
         veterinarian.apellido,
         veterinarian.especialidad,
@@ -102,7 +117,7 @@
   };
 
   const loadVeterinarians = async () => {
-    tableBody.innerHTML = '<tr><td colspan="7" class="admin-table-message">Cargando veterinarios...</td></tr>';
+    tableBody.innerHTML = '<tr><td colspan="8" class="admin-table-message">Cargando veterinarios...</td></tr>';
     try {
       const data = await request("");
       if (!Array.isArray(data)) throw new Error("La respuesta de veterinarios no es válida.");
@@ -111,7 +126,7 @@
       if (counter) counter.textContent = String(veterinarians.length);
       renderVeterinarians();
     } catch (error) {
-      tableBody.innerHTML = '<tr><td colspan="7" class="admin-table-message">No se pudieron cargar los veterinarios.</td></tr>';
+      tableBody.innerHTML = '<tr><td colspan="8" class="admin-table-message">No se pudieron cargar los veterinarios.</td></tr>';
       showFeedback(error.message, true);
     }
   };
@@ -125,6 +140,11 @@
     form.elements.especialidad.value = veterinarian?.especialidad || "";
     form.elements.correo.value = veterinarian?.correo || "";
     form.elements.telefono.value = veterinarian?.telefono || "";
+    if (form.elements.fotoUrl) form.elements.fotoUrl.value = veterinarian?.fotoUrl || "";
+    if (photoPreview) {
+      photoPreview.src = veterinarian?.fotoUrl || "";
+      photoPreview.hidden = !veterinarian?.fotoUrl;
+    }
     dialog.showModal();
   };
 
@@ -154,17 +174,44 @@
 
   document.querySelector("#newVeterinarianButton").addEventListener("click", () => openForm());
   document.querySelector("#cancelVeterinarianButton").addEventListener("click", () => dialog.close());
+  form.elements.foto?.addEventListener("change", () => {
+    const file = form.elements.foto?.files?.[0];
+    if (!file || !photoPreview) return;
+    photoPreview.src = URL.createObjectURL(file);
+    photoPreview.hidden = false;
+  });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!form.reportValidity()) return;
+    const isEditing = Boolean(editingId);
+    let fotoUrl = form.elements.fotoUrl?.value?.trim() || "";
+    const photoFile = form.elements.foto?.files?.[0];
+    if (photoFile) {
+      const data = new FormData();
+      data.append("foto", photoFile);
+      try {
+        const uploaded = await request("/fotos", { method: "POST", body: data });
+        fotoUrl = uploaded?.fotoUrl || "";
+      } catch (error) {
+        showFeedback(error.message, true);
+        return;
+      }
+    }
+    if (!fotoUrl && isEditing) {
+      fotoUrl = veterinarians.find((veterinarian) => String(veterinarian.idVeterinario) === String(editingId))?.fotoUrl || "";
+    }
+    if (!fotoUrl && !isEditing) {
+      showFeedback("Selecciona una fotografía para el perfil.", true);
+      return;
+    }
     const payload = {
       nombre: form.elements.nombre.value.trim(),
       apellido: form.elements.apellido.value.trim(),
       especialidad: form.elements.especialidad.value.trim(),
       correo: form.elements.correo.value.trim(),
-      telefono: form.elements.telefono.value.trim()
+      telefono: form.elements.telefono.value.trim(),
+      fotoUrl
     };
-    const isEditing = Boolean(editingId);
     try {
       await request(isEditing ? `/${encodeURIComponent(editingId)}` : "", {
         method: isEditing ? "PUT" : "POST",

@@ -51,10 +51,10 @@
     if (image) {
       const normalizedName = name.toLocaleLowerCase("es");
       const normalizedType = tipo.toLocaleLowerCase("es");
-      image.src = imageByName[normalizedName]
+      const fallback = imageByName[normalizedName]
         || fallbackImageByType[normalizedType]
         || fallbackImageByType.default;
-      image.alt = `${name}, ${tipo} ${raza}`.trim();
+      window.VitaVetPetPhotos?.setImage(image, pet.fotoUrl, fallback, `${name}, ${tipo} ${raza}`.trim());
     }
 
     card.querySelectorAll(".pet-profile-details > div").forEach((row) => {

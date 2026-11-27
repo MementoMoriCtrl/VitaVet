@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Instant;
+import java.time.LocalDate;
 import java.sql.SQLException;
 import java.util.List;
 import java.util.Optional;
@@ -46,10 +47,14 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.mockito.ArgumentCaptor;
 
-@SpringBootTest(properties = "spring.autoconfigure.exclude="
-        + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
-        + "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
-        + "org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration")
+@SpringBootTest(properties = {
+        "spring.autoconfigure.exclude="
+                + "org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration,"
+                + "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
+                + "org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration",
+        "vitavet.veterinarios.image-directory=${java.io.tmpdir}/vitavet-test-veterinarios",
+        "vitavet.mascotas.image-directory=${java.io.tmpdir}/vitavet-test-private-pets"
+})
 @AutoConfigureMockMvc
 class AuthorizationIntegrationTest {
 
@@ -97,6 +102,54 @@ class AuthorizationIntegrationTest {
     }
 
     @Test
+    void clienteSoloActualizaLaFotografiaDeSuMascota() throws Exception {
+        when(mascotaRepository.findByIdMascotaAndIdUsuario(21, 8))
+                .thenReturn(Optional.of(mascota(21, 8)));
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2, 2,
+                java.awt.image.BufferedImage.TYPE_INT_RGB), "png", output);
+        org.springframework.mock.web.MockMultipartFile photo = new org.springframework.mock.web.MockMultipartFile(
+                "foto", "luna.png", "image/png", output.toByteArray());
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .multipart("/api/mascotas/21/foto").file(photo)
+                        .with(request -> { request.setMethod("PUT"); return request; })
+                        .header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idMascota").value(21))
+                .andExpect(jsonPath("$.fotoUrl").value("/api/mascotas/21/foto"));
+
+        mockMvc.perform(get("/api/mascotas/21/foto")
+                        .header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .contentType(MediaType.IMAGE_PNG))
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .bytes(output.toByteArray()));
+
+        mockMvc.perform(get("/api/mascotas/21/foto")
+                        .header("Authorization", bearer(token(9, Rol.CLIENTE))))
+                .andExpect(status().isNotFound());
+
+        when(mascotaRepository.findById(21)).thenReturn(Optional.of(mascota(21, 8)));
+        mockMvc.perform(get("/api/mascotas/21/foto")
+                        .header("Authorization", bearer(token(6, Rol.ADMIN))))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .bytes(output.toByteArray()));
+
+        org.junit.jupiter.api.Assertions.assertFalse(java.nio.file.Files.exists(java.nio.file.Path.of(
+                System.getProperty("java.io.tmpdir"), "vitavet-test-veterinarios", "mascota-21.png")));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .multipart("/api/mascotas/21/foto").file(photo)
+                        .with(request -> { request.setMethod("PUT"); return request; })
+                        .header("Authorization", bearer(token(9, Rol.CLIENTE))))
+                .andExpect(status().isNotFound());
+        verify(mascotaRepository, never()).save(any());
+    }
+
+    @Test
     void catalogoEspecialidadesRetiradoNoExponeDatos() throws Exception {
         String url = "/api/catalogos/especialidades";
         mockMvc.perform(get(url)).andExpect(status().isUnauthorized());
@@ -109,7 +162,7 @@ class AuthorizationIntegrationTest {
 
     @Test
     void veterinariosAceptanEspecialidadLibreSinConsultarCatalogos() throws Exception {
-        String json = "{\"nombre\":\"Ana\",\"apellido\":\"Vega\",\"especialidad\":\"Medicina interna\",\"correo\":\"ana@vitavet.test\",\"telefono\":\"999999999\"}";
+        String json = "{\"nombre\":\"Ana\",\"apellido\":\"Vega\",\"especialidad\":\"Medicina interna\",\"correo\":\"ana@vitavet.test\",\"telefono\":\"999999999\",\"fotoUrl\":\"../assets/images/veterinarios/ana-vega.png\"}";
         when(veterinarioRepository.findById(1)).thenReturn(Optional.of(new Veterinario()));
         String auth = bearer(token(6, Rol.ADMIN));
         when(veterinarioRepository.save(any())).thenAnswer(i -> i.getArgument(0));
@@ -220,6 +273,33 @@ class AuthorizationIntegrationTest {
         org.junit.jupiter.api.Assertions.assertTrue(
                 new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder()
                         .matches("clave-segura", creado.getPassword()));
+    }
+
+    @Test
+    void registroIgnoraPrivilegiosEIdentidadEnTodasLasCombinaciones() throws Exception {
+        int solicitudes = 0;
+        for (String rol : List.of("CLIENTE", "ADMIN")) {
+            for (String estado : List.of("PENDIENTE", "ACTIVO")) {
+                String extras = ",\"rol\":\"" + rol + "\",\"perfil\":\"" + rol
+                        + "\",\"estado\":\"" + estado + "\",\"idUsuario\":6,\"nombreUsuario\":\"impuesto\"}";
+                mockMvc.perform(post("/api/auth/registro").contentType(MediaType.APPLICATION_JSON)
+                                .content(REGISTRO.replace("}", extras)))
+                        .andExpect(status().isCreated());
+                solicitudes++;
+            }
+        }
+        var captor = ArgumentCaptor.forClass(Usuario.class);
+        verify(usuarioRepository, org.mockito.Mockito.times(solicitudes)).saveAndFlush(captor.capture());
+        for (Usuario creado : captor.getAllValues()) {
+            org.junit.jupiter.api.Assertions.assertNull(creado.getIdUsuario());
+            org.junit.jupiter.api.Assertions.assertEquals(Rol.CLIENTE, creado.getRol());
+            org.junit.jupiter.api.Assertions.assertEquals(EstadoUsuario.PENDIENTE, creado.getEstado());
+            org.junit.jupiter.api.Assertions.assertTrue(creado.getNombreUsuario().matches("u_[0-9a-f]{32}"));
+            org.junit.jupiter.api.Assertions.assertTrue(new org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder()
+                    .matches("clave-segura", creado.getPassword()));
+        }
+        verify(usuarioRepository, never()).save(any());
+        verify(usuarioRepository, never()).findById(any());
     }
 
     @Test
@@ -420,6 +500,8 @@ class AuthorizationIntegrationTest {
         String token = token(8, Rol.CLIENTE);
         Cita cita = cita(31, 21, "Programada");
         when(citaRepository.findByIdCitaAndUsuarioId(31, 8)).thenReturn(Optional.of(cita));
+        when(citaRepository.findByIdForUpdate(31)).thenReturn(Optional.of(cita));
+        when(veterinarioRepository.findByIdForUpdate(1)).thenReturn(Optional.of(veterinarioParaReserva()));
         when(mascotaRepository.existsByIdMascotaAndIdUsuario(21, 8)).thenReturn(true);
         when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -438,12 +520,15 @@ class AuthorizationIntegrationTest {
     @Test
     void clienteCreaCitaPropiaSinEnviarEstadoYBackendLaMarcaProgramada() throws Exception {
         String token = token(8, Rol.CLIENTE);
+        when(veterinarioRepository.findByIdForUpdate(1)).thenReturn(Optional.of(veterinarioParaReserva()));
+        when(servicioRepository.findById(1)).thenReturn(Optional.of(servicioParaReserva()));
+        when(citaRepository.findIntervalosProgramados(1, LocalDate.parse("2027-01-15"), null)).thenReturn(List.of());
         when(mascotaRepository.existsByIdMascotaAndIdUsuario(21, 8)).thenReturn(true);
         when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         mockMvc.perform(post("/api/citas").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"idMascota\":21,\"idVeterinario\":1,\"idServicio\":1,\"fecha\":\"2026-10-16\",\"hora\":\"12:00:00\"}"))
+                        .content("{\"idMascota\":21,\"idVeterinario\":1,\"idServicio\":1,\"fecha\":\"2027-01-15\",\"hora\":\"12:00:00\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.estado").value("Programada"));
 
@@ -453,11 +538,15 @@ class AuthorizationIntegrationTest {
     @Test
     void adminCreaCitaParaMascotaAjenaSinEnviarEstadoYBackendLaMarcaProgramada() throws Exception {
         String token = token(6, Rol.ADMIN);
+        when(mascotaRepository.existsById(99)).thenReturn(true);
+        when(veterinarioRepository.findByIdForUpdate(1)).thenReturn(Optional.of(veterinarioParaReserva()));
+        when(servicioRepository.findById(1)).thenReturn(Optional.of(servicioParaReserva()));
+        when(citaRepository.findIntervalosProgramados(1, LocalDate.parse("2027-01-15"), null)).thenReturn(List.of());
         when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         mockMvc.perform(post("/api/citas").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"idMascota\":99,\"idVeterinario\":1,\"idServicio\":1,\"fecha\":\"2026-10-16\",\"hora\":\"12:00:00\"}"))
+                        .content("{\"idMascota\":99,\"idVeterinario\":1,\"idServicio\":1,\"fecha\":\"2027-01-15\",\"hora\":\"12:00:00\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.idMascota").value(99))
                 .andExpect(jsonPath("$.estado").value("Programada"));
@@ -466,14 +555,31 @@ class AuthorizationIntegrationTest {
     }
 
     @Test
+    void adminNoPuedeCrearCitaParaUnaMascotaInexistente() throws Exception {
+        String token = token(6, Rol.ADMIN);
+        when(mascotaRepository.existsById(999)).thenReturn(false);
+
+        mockMvc.perform(post("/api/citas").header("Authorization", bearer(token))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idMascota\":999,\"idVeterinario\":1,\"idServicio\":1,\"fecha\":\"2027-01-15\",\"hora\":\"12:00:00\"}"))
+                .andExpect(status().isNotFound());
+
+        verify(veterinarioRepository, never()).findByIdForUpdate(any());
+        verify(citaRepository, never()).save(any(Cita.class));
+    }
+
+    @Test
     void adminPuedeCompletarCitaProgramadaPeroNoPuedeReabrirla() throws Exception {
         String token = token(6, Rol.ADMIN);
         Cita cita = cita(51, 21, "Programada");
         when(citaRepository.findById(51)).thenReturn(Optional.of(cita));
+        when(citaRepository.findByIdForUpdate(51)).thenReturn(Optional.of(cita));
+        when(veterinarioRepository.findByIdForUpdate(1)).thenReturn(Optional.of(veterinarioParaReserva()));
+        when(mascotaRepository.existsById(21)).thenReturn(true);
         when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         mockMvc.perform(put("/api/citas/51").header("Authorization", bearer(token))
-                        .contentType(MediaType.APPLICATION_JSON).content(citaJson(21, "Completada")))
+                        .contentType(MediaType.APPLICATION_JSON).content(citaJson(21, "cOmPlEtAdA")))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.estado").value("Completada"));
         mockMvc.perform(put("/api/citas/51").header("Authorization", bearer(token))
@@ -489,6 +595,8 @@ class AuthorizationIntegrationTest {
         String token = token(6, Rol.ADMIN);
         Cita cita = cita(53, 21, "Programada");
         when(citaRepository.findById(53)).thenReturn(Optional.of(cita));
+        when(citaRepository.findByIdForUpdate(53)).thenReturn(Optional.of(cita));
+        when(veterinarioRepository.findByIdForUpdate(1)).thenReturn(Optional.of(veterinarioParaReserva()));
         when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         mockMvc.perform(put("/api/citas/53").header("Authorization", bearer(token))
@@ -502,13 +610,14 @@ class AuthorizationIntegrationTest {
         String token = token(6, Rol.ADMIN);
         Cita cita = cita(52, 21, "Cancelada");
         when(citaRepository.findById(52)).thenReturn(Optional.of(cita));
+        when(citaRepository.findByIdForUpdate(52)).thenReturn(Optional.of(cita));
 
         mockMvc.perform(put("/api/citas/52").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON).content(citaJson(21, "Completada")))
                 .andExpect(status().isConflict());
         mockMvc.perform(put("/api/citas/52").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON).content(citaJson(21, "Atendida")))
-                .andExpect(status().isConflict());
+                .andExpect(status().isBadRequest());
 
         org.junit.jupiter.api.Assertions.assertEquals("Cancelada", cita.getEstado());
         verify(citaRepository, never()).save(any(Cita.class));
@@ -567,6 +676,22 @@ class AuthorizationIntegrationTest {
         String token = token(8, Rol.CLIENTE);
         mockMvc.perform(delete("/api/citas/31").header("Authorization", bearer(token)))
                 .andExpect(status().isForbidden());
+        verify(citaRepository, never()).delete(any(Cita.class));
+    }
+
+    @Test
+    void adminCancelsLogicallyWithoutDeletingTheAppointment() throws Exception {
+        String token = token(6, Rol.ADMIN);
+        Cita cita = cita(54, 21, "pRoGrAmAdA");
+        when(citaRepository.findByIdForUpdate(54)).thenReturn(Optional.of(cita));
+        when(veterinarioRepository.findByIdForUpdate(1)).thenReturn(Optional.of(veterinarioParaReserva()));
+        when(citaRepository.save(cita)).thenReturn(cita);
+
+        mockMvc.perform(delete("/api/citas/54").header("Authorization", bearer(token)))
+                .andExpect(status().isNoContent());
+
+        org.junit.jupiter.api.Assertions.assertEquals("Cancelada", cita.getEstado());
+        verify(citaRepository).save(cita);
         verify(citaRepository, never()).delete(any(Cita.class));
     }
 
@@ -826,7 +951,14 @@ class AuthorizationIntegrationTest {
         when(usuarioRepository.findById(6)).thenReturn(Optional.of(usuario(6, Rol.ADMIN)));
         when(usuarioRepository.existsById(6)).thenReturn(true);
         when(mascotaRepository.findById(21)).thenReturn(Optional.of(mascota(21, 8)));
-        when(citaRepository.findById(31)).thenReturn(Optional.of(cita(31, 21, "Programada")));
+        Cita adminAppointment = cita(31, 21, "Programada");
+        when(citaRepository.findById(31)).thenReturn(Optional.of(adminAppointment));
+        when(citaRepository.findByIdForUpdate(31)).thenReturn(Optional.of(adminAppointment));
+        when(veterinarioRepository.findByIdForUpdate(1)).thenReturn(Optional.of(veterinarioParaReserva()));
+        when(servicioRepository.findById(1)).thenReturn(Optional.of(servicioParaReserva()));
+        when(citaRepository.findIntervalosProgramados(1, LocalDate.parse("2027-01-15"), 31)).thenReturn(List.of());
+        when(mascotaRepository.existsById(21)).thenReturn(true);
+        when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> invocation.getArgument(0));
         when(pagoRepository.findById(41)).thenReturn(Optional.of(new Pago()));
         when(veterinarioRepository.findById(61)).thenReturn(Optional.of(new Veterinario()));
         when(veterinarioRepository.existsById(61)).thenReturn(true);
@@ -843,7 +975,7 @@ class AuthorizationIntegrationTest {
                 .andExpect(status().isOk());
         mockMvc.perform(put("/api/citas/31").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"idMascota\":21,\"idVeterinario\":1,\"idServicio\":1,\"fecha\":\"2026-10-01\",\"hora\":\"10:00:00\",\"estado\":\"Completada\"}"))
+                        .content("{\"idMascota\":21,\"idVeterinario\":1,\"idServicio\":1,\"fecha\":\"2027-01-15\",\"hora\":\"10:00:00\",\"estado\":\"Programada\"}"))
                 .andExpect(status().isOk());
         mockMvc.perform(put("/api/pagos/41").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -851,7 +983,7 @@ class AuthorizationIntegrationTest {
                 .andExpect(status().isOk());
         mockMvc.perform(put("/api/veterinarios/61").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"nombre\":\"Ana\",\"apellido\":\"Vega\",\"especialidad\":\"General\",\"correo\":\"ana@vitavet.test\",\"telefono\":\"999999999\"}"))
+                        .content("{\"nombre\":\"Ana\",\"apellido\":\"Vega\",\"especialidad\":\"General\",\"correo\":\"ana@vitavet.test\",\"telefono\":\"999999999\",\"fotoUrl\":\"../assets/images/veterinarios/ana-vega.png\"}"))
                 .andExpect(status().isOk());
         mockMvc.perform(put("/api/servicios/51").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -1005,12 +1137,29 @@ class AuthorizationIntegrationTest {
         return mascota;
     }
 
+    private Veterinario veterinarioParaReserva() {
+        Veterinario veterinario = new Veterinario();
+        veterinario.setIdVeterinario(1);
+        veterinario.setEspecialidad("Medicina general");
+        return veterinario;
+    }
+
+    private Servicio servicioParaReserva() {
+        Servicio servicio = new Servicio();
+        servicio.setIdServicio(1);
+        servicio.setNombre("Consulta general");
+        servicio.setDuracionMinutos(50);
+        return servicio;
+    }
+
     private Cita cita(Integer idCita, Integer idMascota, String estado) {
         Cita cita = new Cita();
         cita.setIdCita(idCita);
         cita.setIdMascota(idMascota);
         cita.setIdVeterinario(1);
         cita.setIdServicio(1);
+        cita.setFecha(LocalDate.parse("2026-10-01"));
+        cita.setHora(java.time.LocalTime.of(10, 0));
         cita.setEstado(estado);
         return cita;
     }

@@ -4,9 +4,13 @@ import com.vitavet.backend.model.Mascota;
 import com.vitavet.backend.repository.MascotaRepository;
 import com.vitavet.backend.security.JwtIdentity;
 import com.vitavet.backend.service.CatalogoService;
+import com.vitavet.backend.service.VeterinarioPhotoStorage;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.MediaType;
+import org.springframework.http.CacheControl;
+import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
@@ -18,24 +22,56 @@ public class MascotaController {
 
     private final MascotaRepository mascotaRepository;
     private final CatalogoService catalogos;
+    private final VeterinarioPhotoStorage photoStorage;
 
-    public MascotaController(MascotaRepository mascotaRepository, CatalogoService catalogos) {
+    public MascotaController(MascotaRepository mascotaRepository, CatalogoService catalogos,
+                             VeterinarioPhotoStorage photoStorage) {
         this.mascotaRepository = mascotaRepository;
         this.catalogos = catalogos;
+        this.photoStorage = photoStorage;
     }
 
     @GetMapping
     public List<Mascota> listarMascotas(@AuthenticationPrincipal Jwt jwt) {
-        return JwtIdentity.isAdmin(jwt)
+        List<Mascota> mascotas = JwtIdentity.isAdmin(jwt)
                 ? mascotaRepository.findAll()
                 : mascotaRepository.findByIdUsuario(JwtIdentity.userId(jwt));
+        mascotas.forEach(this::attachPhotoUrl);
+        return mascotas;
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<Mascota> buscarMascota(@PathVariable Integer id, @AuthenticationPrincipal Jwt jwt) {
         return buscarPorIdentidad(id, jwt)
-                .map(ResponseEntity::ok)
+                .map(mascota -> ResponseEntity.ok(attachPhotoUrl(mascota)))
                 .orElse(ResponseEntity.notFound().build());
+    }
+
+    @PutMapping(path = "/{id}/foto", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<Mascota> actualizarFotografia(
+            @PathVariable Integer id,
+            @RequestPart("foto") MultipartFile foto,
+            @AuthenticationPrincipal Jwt jwt) {
+        return buscarPorIdentidad(id, jwt)
+                .map(mascota -> {
+                    mascota.setFotoUrl(photoStorage.storePetPhoto(id, foto));
+                    return ResponseEntity.ok(mascota);
+                })
+                .orElse(ResponseEntity.notFound().build());
+    }
+
+    @GetMapping(path = "/{id}/foto", produces = {MediaType.IMAGE_JPEG_VALUE, MediaType.IMAGE_PNG_VALUE})
+    public ResponseEntity<byte[]> obtenerFotografia(
+            @PathVariable Integer id,
+            @AuthenticationPrincipal Jwt jwt) {
+        if (buscarPorIdentidad(id, jwt).isEmpty()) return ResponseEntity.notFound().build();
+        VeterinarioPhotoStorage.PetPhoto photo = photoStorage.readPetPhoto(id);
+        if (photo == null) return ResponseEntity.notFound().build();
+        return ResponseEntity.ok()
+                .contentType(MediaType.parseMediaType(photo.contentType()))
+                .cacheControl(CacheControl.noStore())
+                .header("X-Content-Type-Options", "nosniff")
+                .body(photo.bytes());
     }
 
     @PostMapping
@@ -89,5 +125,10 @@ public class MascotaController {
     private void validarCatalogos(Mascota mascota) {
         catalogos.validar("tipo_animal", mascota.getTipo(), 30);
         catalogos.validar("sexo", mascota.getSexo(), 20);
+    }
+
+    private Mascota attachPhotoUrl(Mascota mascota) {
+        mascota.setFotoUrl(photoStorage.photoUrl(mascota.getIdMascota()));
+        return mascota;
     }
 }

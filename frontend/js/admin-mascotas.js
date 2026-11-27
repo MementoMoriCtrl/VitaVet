@@ -79,7 +79,7 @@
 
   const renderPets = () => {
     if (!pets.length) {
-      tableBody.innerHTML = '<tr><td colspan="8" class="admin-table-message">No hay mascotas registradas.</td></tr>';
+      tableBody.innerHTML = '<tr><td colspan="9" class="admin-table-message">No hay mascotas registradas.</td></tr>';
       return;
     }
     const rows = pets.map((pet) => {
@@ -87,6 +87,18 @@
       const owner = clientById.get(String(pet.idUsuario));
       [pet.idMascota, pet.nombre, pet.tipo, pet.raza, pet.sexo, pet.edad, fullName(owner) || "No disponible"]
         .forEach((value) => addCell(row, value));
+      const photoCell = document.createElement("td");
+      const photo = document.createElement("img");
+      const isCat = String(pet.tipo || "").toLocaleLowerCase("es").includes("gato");
+      const fallbackPhoto = isCat
+        ? "../assets/images/mascotas/nala.jpg"
+        : "../assets/images/mascotas/milo.jpg";
+      photo.className = "admin-pet-photo";
+      photo.loading = "lazy";
+      window.VitaVetPetPhotos?.setImage(photo, pet.fotoUrl, fallbackPhoto,
+        `Fotografía de ${pet.nombre || "mascota"}`);
+      photoCell.append(photo);
+      row.append(photoCell);
       const actions = document.createElement("td");
       actions.className = "admin-user-actions";
       const editButton = document.createElement("button");
@@ -117,7 +129,7 @@
   };
 
   const loadPets = async (loadClientCatalog = false) => {
-    tableBody.innerHTML = '<tr><td colspan="8" class="admin-table-message">Cargando mascotas...</td></tr>';
+    tableBody.innerHTML = '<tr><td colspan="9" class="admin-table-message">Cargando mascotas...</td></tr>';
     try {
       const [petData] = await Promise.all([
         request("mascotas"),
@@ -129,7 +141,7 @@
       if (counter) counter.textContent = String(pets.length);
       renderPets();
     } catch (error) {
-      tableBody.innerHTML = '<tr><td colspan="8" class="admin-table-message">No se pudieron cargar las mascotas.</td></tr>';
+      tableBody.innerHTML = '<tr><td colspan="9" class="admin-table-message">No se pudieron cargar las mascotas.</td></tr>';
       showFeedback(error.message, true);
     }
   };

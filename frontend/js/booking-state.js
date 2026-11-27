@@ -63,8 +63,7 @@ const isValidBookingDate = (date) => {
   const currentDay = today.getFullYear() * 10000 + (today.getMonth() + 1) * 100 + today.getDate();
   return bookingDay >= currentDay;
 };
-// Limita la selección a los horarios ofrecidos en esta etapa.
-const validBookingTimes = ["09:00 AM", "10:30 AM", "12:00 PM", "03:00 PM", "05:00 PM"];
+const isValidBookingTime = (time) => /^\d{2}:\d{2} (AM|PM)$/.test(time || "") && Boolean(toApiBookingTime(time));
 const normalizePaymentMode = (value) => (["now", "clinic"].includes(value) ? value : undefined);
 const normalizePaymentMethod = (value) => {
   if (["card", "yape"].includes(value)) return value;
@@ -85,7 +84,7 @@ const requestBookingApi = async (token, endpoint, options = {}) => {
     try { data = JSON.parse(responseText); } catch { data = null; }
   }
   if (!response.ok) {
-    const error = new Error(`HTTP ${response.status}`);
+    const error = new Error(data?.detail || data?.message || `HTTP ${response.status}`);
     error.status = response.status;
     throw error;
   }
@@ -101,7 +100,7 @@ const getMissingBookingStep = (state) => {
     return { label: "el veterinario", href: "registro-veterinario.html" };
   }
   if (!isValidBookingDate(state.date)) return { label: "la fecha", href: "registro-fecha-hora.html" };
-  if (!validBookingTimes.includes(state.time)) return { label: "la hora", href: "registro-fecha-hora.html" };
+  if (!isValidBookingTime(state.time) || state.timeAvailable !== true) return { label: "la hora", href: "registro-fecha-hora.html" };
   const paymentType = normalizePaymentMode(state.paymentType);
   if (!paymentType) return { label: "la modalidad de pago", href: "registro-pago.html" };
   if (paymentType === "now" && !normalizePaymentMethod(state.paymentMethod)) {
@@ -216,9 +215,10 @@ const syncBookingSelections = () => {
   } else if (dateGrid && state.fecha !== toApiBookingDate(state.date)) {
     updates.fecha = toApiBookingDate(state.date);
   }
-  if (timeGrid && !validBookingTimes.includes(state.time)) {
+  if (timeGrid && !isValidBookingTime(state.time)) {
     updates.time = undefined;
     updates.hora = undefined;
+    updates.timeAvailable = false;
   } else if (timeGrid && state.hora !== toApiBookingTime(state.time)) {
     updates.hora = toApiBookingTime(state.time);
   }
@@ -233,7 +233,8 @@ const syncBookingSelections = () => {
   if (Object.keys(updates).length) state = saveBookingState(updates);
 
   let dateChoices = [];
-  const timeChoices = document.querySelectorAll(".booking-time-grid [data-time]");
+  let timeChoices = Array.from(document.querySelectorAll(".booking-time-grid [data-time]"));
+  let availabilityRequestId = 0;
   const reflectCalendarSelection = (currentState) => {
     dateChoices.forEach((button) => {
       const selected = button.dataset.date === currentState.date;
@@ -248,6 +249,114 @@ const syncBookingSelections = () => {
     const selectedDateLabel = document.querySelector(".booking-date-summary .booking-option-description");
     if (selectedDateLabel) selectedDateLabel.textContent = currentState.date || "Pendiente de selección";
     updateBookingSummaries(currentState);
+  };
+
+  const availabilityGrid = document.querySelector(".booking-time-grid");
+  let availabilityMessage = document.querySelector("#bookingAvailabilityMessage");
+  if (availabilityGrid) {
+    availabilityGrid.replaceChildren();
+    const legend = document.createElement("div");
+    legend.className = "booking-time-legend";
+    legend.setAttribute("aria-label", "Leyenda de disponibilidad");
+    legend.innerHTML = '<span><i class="booking-time-legend-dot is-available" aria-hidden="true"></i>Disponible</span><span><i class="booking-time-legend-dot is-occupied" aria-hidden="true"></i>Ocupado</span>';
+    availabilityGrid.insertAdjacentElement("afterend", legend);
+    if (!availabilityMessage) {
+      availabilityMessage = document.createElement("p");
+      availabilityMessage.id = "bookingAvailabilityMessage";
+      availabilityMessage.className = "booking-clinic-message";
+      availabilityMessage.setAttribute("role", "status");
+      availabilityMessage.setAttribute("aria-live", "polite");
+      legend.insertAdjacentElement("afterend", availabilityMessage);
+    }
+  }
+  const refreshBookingAvailability = async (options = {}) => {
+    const requestId = ++availabilityRequestId;
+    const current = readBookingState();
+    if (!availabilityGrid) return [];
+    if (!isValidBackendId(current.idServicio) || !isValidBackendId(current.idVeterinario)
+      || !isValidBookingDate(current.date)) {
+      availabilityGrid.replaceChildren();
+      timeChoices = [];
+      if (availabilityMessage) {
+        availabilityMessage.textContent = "Selecciona un servicio, veterinario y fecha para consultar los horarios.";
+        availabilityMessage.hidden = false;
+      }
+      return [];
+    }
+    const token = sessionStorage.getItem("vitaVetToken");
+    if (!token) {
+      if (availabilityMessage) {
+        availabilityMessage.textContent = "Tu sesión no es válida. Inicia sesión nuevamente.";
+        availabilityMessage.hidden = false;
+      }
+      return [];
+    }
+    if (availabilityMessage && !options.preserveMessage) {
+      availabilityMessage.textContent = "Consultando disponibilidad...";
+      availabilityMessage.hidden = false;
+    }
+    if (current.time) saveBookingState({ timeAvailable: false });
+    try {
+      const params = new URLSearchParams({
+        idVeterinario: String(current.idVeterinario),
+        fecha: toApiBookingDate(current.date),
+        idServicio: String(current.idServicio)
+      });
+      const slots = await requestBookingApi(token, `/citas/disponibilidad?${params}`);
+      if (requestId !== availabilityRequestId) return [];
+      if (!Array.isArray(slots)) throw new Error("La disponibilidad recibida no es válida.");
+      availabilityGrid.replaceChildren();
+      slots.forEach((slot) => {
+        const time = formatApiTime(slot.hora, "");
+        if (!time) return;
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = `booking-choice booking-time-choice ${slot.disponible ? "is-available" : "is-occupied"}`;
+        button.dataset.time = time;
+        button.disabled = !slot.disponible;
+        button.setAttribute("aria-pressed", "false");
+        button.setAttribute("aria-label", slot.disponible ? `${time}, disponible` : `${time}, ocupado`);
+        button.textContent = slot.disponible ? time : `${time} · Ocupado`;
+        if (slot.disponible) {
+          button.addEventListener("click", () => {
+            const next = saveBookingState({ time, hora: toApiBookingTime(time), timeAvailable: true,
+              createdAppointment: null, createdPayment: null, idCita: undefined });
+            reflectCalendarSelection(next);
+            if (availabilityMessage) availabilityMessage.hidden = true;
+          });
+        }
+        availabilityGrid.append(button);
+      });
+      timeChoices = Array.from(availabilityGrid.querySelectorAll("[data-time]"));
+      const freshState = readBookingState();
+      const selectedSlot = slots.find((slot) => formatApiTime(slot.hora, "") === freshState.time);
+      if (selectedSlot?.disponible) {
+        saveBookingState({ timeAvailable: true });
+      } else {
+        if (freshState.time) saveBookingState({ time: undefined, hora: undefined, timeAvailable: false });
+      }
+      reflectCalendarSelection(readBookingState());
+      const hasAvailable = slots.some((slot) => slot.disponible);
+      if (availabilityMessage) {
+        availabilityMessage.textContent = slots.length && !hasAvailable
+          ? "No hay horarios disponibles para esta fecha y servicio. Los horarios ocupados aparecen en rojo."
+          : slots.length ? "Selecciona un horario disponible. Los horarios ocupados aparecen en rojo."
+            : "No hay horarios que permitan completar este servicio dentro del horario de atención.";
+        availabilityMessage.hidden = false;
+      }
+      return slots;
+    } catch (error) {
+      if (requestId !== availabilityRequestId) return [];
+      if (availabilityMessage) {
+        availabilityMessage.textContent = error.status === 401
+          ? "Tu sesión ya no es válida. Inicia sesión nuevamente."
+          : "No se pudo consultar la disponibilidad. Inténtalo nuevamente.";
+        availabilityMessage.hidden = false;
+      }
+      availabilityGrid.replaceChildren();
+      timeChoices = [];
+      return [];
+    }
   };
 
   const monthTitle = document.querySelector("#bookingMonthTitle");
@@ -280,7 +389,8 @@ const syncBookingSelections = () => {
       button.className = "booking-choice booking-date-choice";
       button.type = "button";
       button.dataset.date = date;
-      button.disabled = !isValidBookingDate(date);
+      const businessDay = new Date(calendarYear, calendarMonth, day).getDay() !== 0;
+      button.disabled = !isValidBookingDate(date) || !businessDay;
       button.setAttribute("aria-label", date);
       button.setAttribute("aria-pressed", "false");
       const weekday = calendarWeekdays[(firstWeekday + day - 1) % 7];
@@ -292,9 +402,12 @@ const syncBookingSelections = () => {
       dateLabel.textContent = String(day).padStart(2, "0");
       button.append(weekdayLabel, dateLabel);
       button.addEventListener("click", () => {
-        if (!isValidBookingDate(button.dataset.date)) return;
-        state = saveBookingState({ date: button.dataset.date, fecha: toApiBookingDate(button.dataset.date) });
+        if (!isValidBookingDate(button.dataset.date) || !businessDay) return;
+        state = saveBookingState({ date: button.dataset.date, fecha: toApiBookingDate(button.dataset.date),
+          time: undefined, hora: undefined, timeAvailable: false,
+          createdAppointment: null, createdPayment: null, idCita: undefined });
         reflectCalendarSelection(state);
+        refreshBookingAvailability();
       });
       dateGrid.append(button);
     }
@@ -314,13 +427,11 @@ const syncBookingSelections = () => {
   nextMonthButton?.addEventListener("click", () => changeCalendarMonth(1));
   renderCalendar();
 
-  timeChoices.forEach((button) => {
-    button.addEventListener("click", () => {
-      if (!validBookingTimes.includes(button.dataset.time)) return;
-      reflectCalendarSelection(saveBookingState({ time: button.dataset.time, hora: toApiBookingTime(button.dataset.time) }));
-    });
-  });
-  if (dateGrid || timeGrid) reflectCalendarSelection(state);
+  if (dateGrid || timeGrid) {
+    reflectCalendarSelection(state);
+    refreshBookingAvailability();
+  }
+  window.addEventListener("vitaVetBookingChanged", () => refreshBookingAvailability());
 
   document.querySelectorAll('input[name="paymentType"]').forEach((input) => {
     input.addEventListener("change", () => {
@@ -441,6 +552,13 @@ const syncBookingSelections = () => {
     if (creatingAppointment) return;
 
     const createMessage = document.querySelector("#bookingCreateMessage");
+    const showTimeConflict = (message) => {
+      setBookingMessage(createMessage, `${message} `);
+      const link = document.createElement("a");
+      link.href = "registro-fecha-hora.html";
+      link.textContent = "Volver a elegir la fecha y hora";
+      createMessage?.append(link);
+    };
     const currentBooking = readBookingState();
     const missingStep = getMissingBookingStep(currentBooking);
     if (missingStep) {
@@ -482,6 +600,20 @@ const syncBookingSelections = () => {
         // Tras una recarga, valida con la API la cita devuelta por el POST anterior.
         appointment = await requestBookingApi(token, `/citas/${encodeURIComponent(previousId)}`);
       } else {
+        const freshParams = new URLSearchParams({
+          idVeterinario: String(currentBooking.idVeterinario), fecha,
+          idServicio: String(currentBooking.idServicio)
+        });
+        const freshAvailability = await requestBookingApi(token, `/citas/disponibilidad?${freshParams}`);
+        const chosenSlot = Array.isArray(freshAvailability)
+          ? freshAvailability.find((slot) => formatApiTime(slot.hora, "") === currentBooking.time)
+          : null;
+        if (!chosenSlot?.disponible) {
+          saveBookingState({ time: undefined, hora: undefined, timeAvailable: false });
+          await refreshBookingAvailability({ preserveMessage: true });
+          showTimeConflict("Ese horario ya no está disponible. Selecciona otro.");
+          return;
+        }
         appointment = await requestBookingApi(token, "/citas", {
           method: "POST",
           body: JSON.stringify({
@@ -555,7 +687,8 @@ const syncBookingSelections = () => {
         401: "Tu sesión ya no es válida.",
         403: "No tienes permisos para realizar esta operación.",
         404: "No se encontró la cita o alguno de los datos seleccionados.",
-        409: "La solicitud entra en conflicto con el estado actual del registro.",
+        409: error.message && !error.message.startsWith("HTTP ") ? error.message
+          : "Ese horario acaba de ocuparse. Elige otro horario disponible.",
         500: "Ocurrió un error en el servidor. Inténtalo más tarde."
       };
       const errorMessage = errors[error.status]
@@ -571,7 +704,12 @@ const syncBookingSelections = () => {
           `La cita #${appointment.idCita} fue creada, pero no se pudo confirmar el registro del pago. ${errorMessage} Puedes volver a intentarlo; se verificará primero si el pago ya existe.`,
           error.status === 401);
       } else {
-        setBookingMessage(createMessage, errorMessage, error.status === 401);
+        if (error.status === 409) {
+          saveBookingState({ time: undefined, hora: undefined, timeAvailable: false });
+          await refreshBookingAvailability({ preserveMessage: true });
+        }
+        if (error.status === 409) showTimeConflict(errorMessage);
+        else setBookingMessage(createMessage, errorMessage, error.status === 401);
       }
     } finally {
       creatingAppointment = false;
@@ -611,7 +749,18 @@ const attachRealSelection = (input, payload) => {
     document.querySelectorAll(`input[name="${input.name}"]`).forEach((option) => {
       option.closest(".booking-option")?.classList.toggle("is-selected", option.checked);
     });
-    updateBookingSummaries(saveBookingState({ ...payload, createdAppointment: null, createdPayment: null, idCita: undefined }));
+    const current = readBookingState();
+    const selectionKey = input.name === "service" ? "idServicio" : input.name === "veterinarian" ? "idVeterinario" : null;
+    const selectionChanged = selectionKey && Number(current[selectionKey]) !== Number(input.value);
+    const reset = selectionChanged && input.name === "service" ? {
+      idVeterinario: undefined, veterinarian: undefined, veterinarianSpecialty: undefined,
+      date: undefined, fecha: undefined, time: undefined, hora: undefined, timeAvailable: false
+    } : selectionChanged && input.name === "veterinarian" ? {
+      date: undefined, fecha: undefined, time: undefined, hora: undefined, timeAvailable: false
+    } : {};
+    const next = saveBookingState({ ...reset, ...payload, createdAppointment: null, createdPayment: null, idCita: undefined });
+    updateBookingSummaries(next);
+    if (selectionChanged) window.dispatchEvent(new Event("vitaVetBookingChanged"));
   });
 };
 
@@ -734,8 +883,10 @@ const renderVeterinarianOptions = (veterinarians) => {
   const grid = document.querySelector("#veterinarianOptions");
   if (!grid) return;
   const previous = readBookingState();
+  const compatibleVeterinarians = window.VitaVetBookingCompatibility
+    ?.compatibleVeterinarians(previous.service, veterinarians) || [];
   grid.replaceChildren();
-  veterinarians.forEach((veterinarian) => {
+  compatibleVeterinarians.forEach((veterinarian) => {
     const id = Number(veterinarian.idVeterinario);
     if (!Number.isInteger(id) || id <= 0 || typeof veterinarian.nombre !== "string"
       || typeof veterinarian.apellido !== "string") return;
@@ -750,10 +901,13 @@ const renderVeterinarianOptions = (veterinarians) => {
     selection.className = "booking-veterinarian-selection";
     selection.setAttribute("aria-hidden", "true");
     selection.textContent = "✓";
-    const photo = document.createElement("span");
+    const photo = document.createElement("img");
     photo.className = "booking-veterinarian-photo";
-    photo.setAttribute("aria-hidden", "true");
-    photo.textContent = `${veterinarian.nombre[0] || ""}${veterinarian.apellido[0] || ""}`;
+    if (veterinarian.fotoUrl) photo.src = veterinarian.fotoUrl;
+    else photo.hidden = true;
+    photo.alt = `Fotografía de ${fullName}`;
+    photo.loading = "lazy";
+    photo.addEventListener("error", () => { photo.hidden = true; });
     const info = document.createElement("span");
     info.className = "booking-veterinarian-info";
     const name = document.createElement("span");
@@ -781,7 +935,8 @@ const renderVeterinarianOptions = (veterinarians) => {
     selected.dispatchEvent(new Event("change", { bubbles: true }));
   } else if (previous.idVeterinario) {
     saveBookingState({ idVeterinario: undefined, veterinarian: undefined,
-      veterinarianSpecialty: undefined, createdAppointment: null, createdPayment: null, idCita: undefined });
+      veterinarianSpecialty: undefined, date: undefined, fecha: undefined, time: undefined, hora: undefined,
+      timeAvailable: false, createdAppointment: null, createdPayment: null, idCita: undefined });
   }
   grid.hidden = grid.children.length === 0;
   updateBookingSummaries(readBookingState());
@@ -859,7 +1014,8 @@ const bindBookingContinue = () => {
     ["/registro-cita.html", 'a[href="registro-servicio.html"]', (state) => isValidBackendId(state.idMascota)],
     ["/registro-servicio.html", 'a[href="registro-veterinario.html"]', (state) => isValidBackendId(state.idServicio)],
     ["/registro-veterinario.html", "#continueVeterinarian", (state) => isValidBackendId(state.idVeterinario)],
-    ["/registro-fecha-hora.html", 'a[href="registro-pago.html"]', (state) => isValidBookingDate(state.date) && validBookingTimes.includes(state.time)]
+    ["/registro-fecha-hora.html", 'a[href="registro-pago.html"]', (state) => isValidBookingDate(state.date)
+      && isValidBookingTime(state.time) && state.timeAvailable === true]
   ];
   const rule = rules.find(([page]) => path.endsWith(page));
   if (!rule) return;
@@ -1029,7 +1185,7 @@ if (window.location.pathname.endsWith("/registro-cita.html")) {
     "No hay servicios disponibles.");
 } else if (window.location.pathname.endsWith("/registro-veterinario.html")) {
   loadBookingCatalog("veterinarios", "#veterinarianOptions", "#veterinarianCatalogMessage", renderVeterinarianOptions,
-    "No hay veterinarios disponibles.");
+    "No hay veterinarios compatibles con el servicio seleccionado.");
 }
 
 renderCreatedConfirmation();

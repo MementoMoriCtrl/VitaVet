@@ -55,6 +55,7 @@ public class RegistroService {
             usuario.setCorreo(datos.correo().trim());
             usuario.setTelefono(datos.telefono().trim());
             usuario.setPassword(passwordCodificada);
+            // Política del registro público: nunca tomar privilegios ni estado de la petición.
             usuario.setRol(Rol.CLIENTE);
             usuario.setEstado(EstadoUsuario.PENDIENTE);
             try {

@@ -378,10 +378,11 @@
     if (summary) summary.textContent = `${pet.tipo} · ${pet.raza} · ${age}`;
     if (image) {
       const normalizedType = pet.tipo.toLocaleLowerCase("es");
-      image.src = normalizedType.includes("gato")
+      const fallback = normalizedType.includes("gato")
         ? "../assets/images/mascotas/nala.jpg"
         : "../assets/images/mascotas/milo.jpg";
-      image.alt = `${pet.nombre}, ${pet.tipo} ${pet.raza}`.trim();
+      window.VitaVetPetPhotos?.setImage(image, pet.fotoUrl, fallback,
+        `${pet.nombre}, ${pet.tipo} ${pet.raza}`.trim());
     }
     document.title = `Perfil de ${pet.nombre} | VitaVet`;
 

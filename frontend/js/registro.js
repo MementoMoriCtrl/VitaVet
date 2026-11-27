@@ -22,6 +22,14 @@ const passwordConfirmationInput = document.querySelector("#passwordConfirmation"
 const termsInput = document.querySelector("#terms");
 const formMessage = document.querySelector("#registerFormMessage");
 const visualImage = document.querySelector(".login-visual-image");
+const perfilSelect = document.querySelector("#perfil");
+const perfilInfo = document.querySelector("#perfilInfo");
+
+const actualizarInformacionPerfil = () => {
+  perfilInfo.hidden = perfilSelect.value !== "ADMIN";
+};
+perfilSelect.addEventListener("change", actualizarInformacionPerfil);
+actualizarInformacionPerfil();
 
 // Actualiza el mensaje visible del formulario.
 const setFormMessage = (message) => {
@@ -132,6 +140,7 @@ registerForm.addEventListener("submit", async (event) => {
       response = await fetch(API_REGISTRO_URL, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        // Perfil y Estado son informativos; el servidor impone CLIENTE y PENDIENTE.
         body: JSON.stringify({
           nombre: nombreInput.value.trim(),
           apellido: apellidoInput.value.trim(),

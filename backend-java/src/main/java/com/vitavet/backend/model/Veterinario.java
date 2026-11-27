@@ -15,6 +15,8 @@ public class Veterinario {
     private String especialidad;
     private String correo;
     private String telefono;
+    @Column(name = "foto_url", length = 255)
+    private String fotoUrl;
 
     public Integer getIdVeterinario() {
         return idVeterinario;
@@ -62,5 +64,13 @@ public class Veterinario {
 
     public void setTelefono(String telefono) {
         this.telefono = telefono;
+    }
+
+    public String getFotoUrl() {
+        return fotoUrl;
+    }
+
+    public void setFotoUrl(String fotoUrl) {
+        this.fotoUrl = fotoUrl;
     }
 }

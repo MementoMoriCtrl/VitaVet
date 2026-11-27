@@ -370,6 +370,13 @@ button.admin-topbar-account:focus-visible {
   white-space: nowrap;
 }
 
+.admin-pet-photo {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  object-fit: cover;
+}
+
 .admin-table th {
   color: var(--color-text-muted);
   font-size: 0.7rem;
@@ -380,6 +387,13 @@ button.admin-topbar-account:focus-visible {
 
 .admin-table td {
   color: var(--color-text-secondary);
+}
+
+.admin-veterinarian-photo {
+  width: 3rem;
+  height: 3rem;
+  border-radius: 0.5rem;
+  object-fit: cover;
 }
 
 .admin-table tr:last-child td {
@@ -533,10 +547,21 @@ button.admin-topbar-account:focus-visible {
   resize: vertical;
 }
 
+.admin-veterinarian-photo-preview {
+  width: 7rem;
+  height: 7rem;
+  border-radius: 0.75rem;
+  object-fit: cover;
+}
+
 .admin-user-form-note {
   margin: -0.4rem 0 0;
   color: var(--color-text-muted);
   font-size: 0.78rem;
+}
+
+#appointmentForm option.admin-appointment-slot-occupied {
+  color: #b42318;
 }
 
 .admin-user-form-actions {

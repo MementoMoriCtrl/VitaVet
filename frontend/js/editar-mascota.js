@@ -26,8 +26,17 @@
     [form.elements.sexo, "Selecciona el sexo de la mascota."]
   ];
   const ageInput = form.elements.edad;
+  const photoInput = form.elements.foto;
+  const photoPreview = document.querySelector("#editPetPhotoPreview");
+  const maxPhotoBytes = 5 * 1024 * 1024;
+  const allowedPhotoTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
   let petLoaded = false;
   let isSaving = false;
+  let selectedPhoto = null;
+  let photoValidationError = "";
+  let previewObjectUrl = null;
+  let currentPhotoUrl = "";
+  let currentPhotoFallback = "";
   const setMessage = (text) => {
     if (message) {
       message.textContent = text;
@@ -71,6 +80,46 @@
     }
   };
 
+  const showPhotoError = (text) => {
+    photoValidationError = text || "";
+    const error = document.getElementById("foto-error");
+    if (text) {
+      photoInput.setAttribute("aria-invalid", "true");
+      if (error) { error.textContent = text; error.hidden = false; }
+      setMessage(text);
+      return;
+    }
+    photoInput.removeAttribute("aria-invalid");
+    if (error) { error.textContent = ""; error.hidden = true; }
+  };
+
+  const clearPreviewObjectUrl = () => {
+    if (previewObjectUrl) URL.revokeObjectURL(previewObjectUrl);
+    previewObjectUrl = null;
+  };
+
+  const preparePhotoForUpload = async (file) => {
+    if (file.type !== "image/webp") return file;
+    const bitmap = await createImageBitmap(file);
+    try {
+      if (bitmap.width > 4096 || bitmap.height > 4096 || bitmap.width * bitmap.height > 12_000_000) {
+        throw new Error("La imagen supera las dimensiones permitidas.");
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("No se pudo preparar la imagen WEBP.");
+      context.drawImage(bitmap, 0, 0);
+      const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!png) throw new Error("No se pudo convertir la imagen WEBP.");
+      const fileName = file.name.replace(/\.webp$/i, ".png");
+      return new File([png], fileName, { type: "image/png" });
+    } finally {
+      bitmap.close?.();
+    }
+  };
+
   const setFormEnabled = (enabled) => {
     [...fields.map(([input]) => input), ageInput].forEach((input) => {
       input.disabled = !enabled;
@@ -106,6 +155,14 @@
       form.elements.raza.value = pet.raza;
       form.elements.sexo.value = pet.sexo;
       ageInput.value = String(pet.edad);
+      currentPhotoFallback = pet.tipo.toLocaleLowerCase("es").includes("gato")
+        ? "../assets/images/mascotas/nala.jpg" : "../assets/images/mascotas/milo.jpg";
+      currentPhotoUrl = pet.fotoUrl || "";
+      if (photoPreview) {
+        photoPreview.hidden = false;
+        window.VitaVetPetPhotos?.setImage(photoPreview, currentPhotoUrl, currentPhotoFallback,
+          `Fotografía actual de ${pet.nombre}`);
+      }
       petLoaded = true;
       setFormEnabled(true);
       setMessage("");
@@ -130,7 +187,41 @@
     input.addEventListener("change", () => clearErrorsAndMessage(input));
   });
 
-  form.addEventListener("submit", (event) => {
+  photoInput.addEventListener("change", () => {
+    clearPreviewObjectUrl();
+    selectedPhoto = photoInput.files?.[0] || null;
+    showPhotoError("");
+    setMessage("");
+    if (!selectedPhoto) {
+      if (photoPreview && currentPhotoUrl) {
+        window.VitaVetPetPhotos?.setImage(photoPreview, currentPhotoUrl, currentPhotoFallback,
+          "Fotografía actual de la mascota");
+      } else if (photoPreview) {
+        photoPreview.src = currentPhotoFallback;
+      }
+      return;
+    }
+    const extension = selectedPhoto.name.split(".").pop()?.toLocaleLowerCase("en");
+    if (!allowedPhotoTypes.has(selectedPhoto.type)
+      || !["jpg", "jpeg", "png", "webp"].includes(extension)
+      || selectedPhoto.size > maxPhotoBytes) {
+      const isTooLarge = selectedPhoto.size > maxPhotoBytes;
+      photoInput.value = "";
+      selectedPhoto = null;
+      showPhotoError(isTooLarge
+        ? "La fotografía no debe superar 5 MB."
+        : "Selecciona una imagen JPG, JPEG, PNG o WEBP de hasta 5 MB.");
+      if (photoPreview && currentPhotoUrl) photoPreview.src = currentPhotoUrl;
+      return;
+    }
+    previewObjectUrl = URL.createObjectURL(selectedPhoto);
+    if (photoPreview) {
+      photoPreview.src = previewObjectUrl;
+      photoPreview.alt = `Vista previa de ${selectedPhoto.name}`;
+    }
+  });
+
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!petLoaded || isSaving) return;
     const errors = [];
@@ -156,6 +247,17 @@
       return;
     }
 
+    if (selectedPhoto && (selectedPhoto.size > maxPhotoBytes || !allowedPhotoTypes.has(selectedPhoto.type))) {
+      showPhotoError("Selecciona una imagen JPG, JPEG, PNG o WEBP de hasta 5 MB.");
+      photoInput.focus();
+      return;
+    }
+    if (photoValidationError) {
+      showPhotoError(photoValidationError);
+      photoInput.focus();
+      return;
+    }
+
     const payload = {
       nombre: form.elements.nombre.value.trim(),
       tipo: form.elements.tipo.value,
@@ -167,6 +269,16 @@
     isSaving = true;
     if (submitButton) submitButton.disabled = true;
 
+    let uploadPhoto = null;
+    try {
+      if (selectedPhoto) uploadPhoto = await preparePhotoForUpload(selectedPhoto);
+    } catch (error) {
+      setMessage(error.message || "No se pudo preparar la fotografía seleccionada.");
+      isSaving = false;
+      if (submitButton) submitButton.disabled = false;
+      return;
+    }
+
     let redirectAfterSuccess = false;
     fetch(`http://localhost:8080/api/mascotas/${encodeURIComponent(petId)}`, {
       method: "PUT",
@@ -176,8 +288,34 @@
       },
       body: JSON.stringify(payload)
     })
-      .then((response) => {
+      .then(async (response) => {
         if (response.status === 200) {
+          if (selectedPhoto) {
+            const formData = new FormData();
+            formData.append("foto", uploadPhoto);
+            const photoResponse = await fetch(`http://localhost:8080/api/mascotas/${encodeURIComponent(petId)}/foto`, {
+              method: "PUT",
+              headers: { Authorization: `Bearer ${token}` },
+              body: formData
+            });
+            if (!photoResponse.ok) {
+              const photoMessages = {
+                400: "Los datos se guardaron, pero la foto debe ser JPG, JPEG, PNG o WEBP y no superar 5 MB.",
+                401: "Los datos se guardaron, pero la sesión ya no es válida para actualizar la foto.",
+                404: "Los datos se guardaron, pero no se encontró la mascota para actualizar la foto.",
+                500: "Los datos se guardaron, pero no se pudo guardar la nueva foto. La foto anterior se conservó."
+              };
+              setMessage(photoMessages[photoResponse.status] || "Los datos se guardaron, pero no se pudo actualizar la fotografía.");
+              return;
+            }
+            const updatedPet = await photoResponse.json();
+            currentPhotoUrl = updatedPet.fotoUrl || currentPhotoUrl;
+            selectedPhoto = null;
+            photoInput.value = "";
+            clearPreviewObjectUrl();
+            if (photoPreview) window.VitaVetPetPhotos?.setImage(photoPreview, currentPhotoUrl,
+              currentPhotoFallback, "Fotografía actualizada de la mascota");
+          }
           setMessage("Cambios guardados correctamente. Volviendo al perfil de la mascota.");
           redirectAfterSuccess = true;
           window.setTimeout(() => {

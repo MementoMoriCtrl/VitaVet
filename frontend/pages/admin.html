@@ -17,9 +17,11 @@
     <script src="../js/admin.js" defer></script>
     <script src="../js/admin-usuarios.js" defer></script>
     <script src="../js/catalogos.js" defer></script>
+    <script src="../js/mascota-fotos.js" defer></script>
     <script src="../js/admin-mascotas.js" defer></script>
     <script src="../js/admin-veterinarios.js" defer></script>
     <script src="../js/admin-servicios.js" defer></script>
+    <script src="../js/booking-compatibility.js" defer></script>
     <script src="../js/admin-citas.js" defer></script>
     <script src="../js/admin-pagos.js" defer></script>
   </head>
@@ -128,8 +130,8 @@
             </div>
             <div class="admin-table-wrap">
               <table class="admin-table">
-                <thead><tr><th>ID</th><th>Nombre</th><th>Tipo</th><th>Raza</th><th>Sexo</th><th>Edad</th><th>Propietario</th><th>Acciones</th></tr></thead>
-                <tbody id="petsTableBody"><tr><td colspan="8" class="admin-table-message">Cargando mascotas...</td></tr></tbody>
+                <thead><tr><th>ID</th><th>Nombre</th><th>Tipo</th><th>Raza</th><th>Sexo</th><th>Edad</th><th>Propietario</th><th>Fotografía</th><th>Acciones</th></tr></thead>
+                <tbody id="petsTableBody"><tr><td colspan="9" class="admin-table-message">Cargando mascotas...</td></tr></tbody>
               </table>
             </div>
           </section>
@@ -148,8 +150,8 @@
             </div>
             <div class="admin-table-wrap">
               <table class="admin-table">
-                <thead><tr><th>ID</th><th>Nombre</th><th>Apellido</th><th>Especialidad</th><th>Correo</th><th>Teléfono</th><th>Acciones</th></tr></thead>
-                <tbody id="veterinariansTableBody"><tr><td colspan="7" class="admin-table-message">Cargando veterinarios...</td></tr></tbody>
+                <thead><tr><th>ID</th><th>Foto</th><th>Nombre</th><th>Apellido</th><th>Especialidad</th><th>Correo</th><th>Teléfono</th><th>Acciones</th></tr></thead>
+                <tbody id="veterinariansTableBody"><tr><td colspan="8" class="admin-table-message">Cargando veterinarios...</td></tr></tbody>
               </table>
             </div>
           </section>
@@ -188,8 +190,8 @@
             </div>
             <div class="admin-table-wrap">
               <table class="admin-table">
-                <thead><tr><th>ID</th><th>Mascota</th><th>Veterinario</th><th>Servicio</th><th>Fecha</th><th>Hora</th><th>Estado</th><th>Acciones</th></tr></thead>
-                <tbody id="appointmentsTableBody"><tr><td colspan="8" class="admin-table-message">Cargando citas...</td></tr></tbody>
+                <thead><tr><th>ID</th><th>Cliente</th><th>Mascota</th><th>Veterinario</th><th>Servicio</th><th>Fecha</th><th>Hora</th><th>Estado</th><th>Acciones</th></tr></thead>
+                <tbody id="appointmentsTableBody"><tr><td colspan="9" class="admin-table-message">Cargando citas...</td></tr></tbody>
               </table>
             </div>
           </section>
@@ -230,6 +232,9 @@
         <label>Nombre de usuario<input name="nombreUsuario" type="text" maxlength="50" autocomplete="username" required /></label>
         <label>Correo<input name="correo" type="email" maxlength="100" required /></label>
         <label>Teléfono<input name="telefono" type="tel" maxlength="20" required /></label>
+        <label>Fotografía del perfil (PNG o JPEG, máximo 5 MB)<input name="foto" type="file" accept="image/png,image/jpeg" /></label>
+        <input name="fotoUrl" type="hidden" />
+        <img class="admin-veterinarian-photo-preview" id="veterinarianPhotoPreview" alt="Vista previa de la fotografía" hidden />
         <label id="passwordField">Contraseña<input name="password" type="password" autocomplete="new-password" /></label>
         <label>Rol<select name="rol" required><option value="CLIENTE">CLIENTE</option><option value="ADMIN">ADMIN</option></select></label>
         <label>Estado<select name="estado" required><option value="PENDIENTE">PENDIENTE</option><option value="ACTIVO">ACTIVO</option><option value="ANULADO">ANULADO</option></select></label>
@@ -264,6 +269,9 @@
         <label>Especialidad<input name="especialidad" type="text" maxlength="100" required /></label>
         <label>Correo<input name="correo" type="email" maxlength="100" required /></label>
         <label>Teléfono<input name="telefono" type="tel" maxlength="20" required /></label>
+        <label>Fotografía del perfil (PNG o JPEG, máximo 5 MB; requerida al crear)<input name="foto" type="file" accept="image/png,image/jpeg" /></label>
+        <input name="fotoUrl" type="hidden" />
+        <img class="admin-veterinarian-photo-preview" id="veterinarianFormPhotoPreview" alt="Vista previa de la fotografía" hidden />
         <div class="admin-user-form-actions">
           <button class="admin-users-secondary" id="cancelVeterinarianButton" type="button">Cancelar</button>
           <button class="admin-users-primary" type="submit">Guardar</button>
@@ -286,11 +294,13 @@
     <dialog class="admin-user-dialog" id="appointmentDialog" aria-labelledby="appointmentDialogTitle">
       <form id="appointmentForm" class="admin-user-form">
         <h2 id="appointmentDialogTitle">Nueva cita</h2>
-        <label>Mascota<select name="idMascota" required><option value="">Selecciona una mascota</option></select></label>
-        <label>Veterinario<select name="idVeterinario" required><option value="">Selecciona un veterinario</option></select></label>
+        <label>Cliente<select name="idCliente" required><option value="">Selecciona un cliente</option></select></label>
+        <label>Mascota<select name="idMascota" required disabled><option value="">Selecciona primero un cliente</option></select></label>
         <label>Servicio<select name="idServicio" required><option value="">Selecciona un servicio</option></select></label>
+        <label>Veterinario compatible<select name="idVeterinario" required disabled><option value="">Selecciona primero un servicio</option></select></label>
         <label>Fecha<input name="fecha" type="date" required /></label>
-        <label>Hora<input name="hora" type="time" required /></label>
+        <label>Hora<select name="hora" required disabled><option value="">Selecciona servicio, veterinario y fecha</option></select></label>
+        <p id="appointmentAvailabilityMessage" class="admin-user-form-note" role="status" aria-live="polite">Selecciona servicio, veterinario y fecha para consultar horarios.</p>
         <label id="appointmentStatusField" hidden>Estado<select name="estado" required><option value="Programada">Programada</option><option value="Completada">Completada</option><option value="Cancelada">Cancelada</option></select></label>
         <p id="newAppointmentStatus" class="admin-user-form-note">El estado inicial será Programada.</p>
         <div class="admin-user-form-actions">

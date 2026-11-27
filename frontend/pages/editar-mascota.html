@@ -56,6 +56,16 @@
           <form id="editPetForm" novalidate>
             <div class="card-body booking-fields">
               <div class="form-group">
+                <span class="form-label">Fotografía actual</span>
+                <img id="editPetPhotoPreview" alt="Fotografía de la mascota" hidden style="width: min(100%, 240px); aspect-ratio: 1; object-fit: cover; border-radius: 12px;" />
+              </div>
+              <div class="form-group">
+                <label class="form-label" for="foto">Cambiar fotografía</label>
+                <input class="form-control" id="foto" name="foto" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-describedby="foto-help foto-error" />
+                <small id="foto-help">JPG, JPEG, PNG o WEBP. Máximo 5 MB.</small>
+                <span class="payment-field-error" id="foto-error" role="alert" hidden></span>
+              </div>
+              <div class="form-group">
                 <label class="form-label" for="nombre">Nombre</label>
                 <input class="form-control" id="nombre" name="nombre" type="text" autocomplete="off" required aria-describedby="nombre-error" />
                 <span class="payment-field-error" id="nombre-error" role="alert" hidden></span>
@@ -117,6 +127,7 @@
     </footer>
 
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="../js/mascota-fotos.js" defer></script>
     <script src="../js/editar-mascota.js" defer></script>
   </body>
 </html>
