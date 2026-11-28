@@ -127,6 +127,8 @@
     if (submitButton) submitButton.disabled = !enabled;
   };
 
+  setFormEnabled(false);
+
   fetch(`http://localhost:8080/api/mascotas/${encodeURIComponent(petId)}`, {
     method: "GET",
     headers: {
@@ -140,7 +142,7 @@
       if (!response.ok) throw new Error("request-failed");
       return response.json();
     })
-    .then((pet) => {
+    .then(async (pet) => {
       if (!pet || typeof pet !== "object"
         || typeof pet.nombre !== "string"
         || typeof pet.tipo !== "string"
@@ -148,6 +150,15 @@
         || typeof pet.sexo !== "string"
         || typeof pet.edad !== "number") {
         throw new Error("invalid-response");
+      }
+
+      try {
+        await Promise.all([
+          window.VitaVetCatalogos.cargar(form.elements.tipo, "tipos-animal", pet.tipo),
+          window.VitaVetCatalogos.cargar(form.elements.sexo, "sexos", pet.sexo)
+        ]);
+      } catch {
+        throw new Error("catalog-error");
       }
 
       form.elements.nombre.value = pet.nombre;
@@ -172,7 +183,8 @@
         unauthorized: "La sesión no es válida. Inicia sesión nuevamente.",
         forbidden: "No tienes permisos para consultar esta mascota.",
         "not-found": "No se encontró la mascota solicitada.",
-        "invalid-response": "No se pudieron cargar los datos de la mascota."
+        "invalid-response": "No se pudieron cargar los datos de la mascota.",
+        "catalog-error": "No se pudieron cargar los tipos de animal y sexos. Revisa tu conexión e inténtalo nuevamente."
       };
       setMessage(messages[error.message] || "No se pudo conectar con el servidor.");
     });

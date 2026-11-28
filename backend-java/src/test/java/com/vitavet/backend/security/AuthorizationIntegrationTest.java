@@ -68,7 +68,7 @@ class AuthorizationIntegrationTest {
     }
 
     @Test
-    void catalogosDevuelvenOpcionesDeRepositorioYExigenAdmin() throws Exception {
+    void catalogosDeMascotasDevuelvenOpcionesAClienteYAdminConAutenticacion() throws Exception {
         String[][] rutas = {{"tipos-animal", "tipo_animal", "Perro"},
                 {"sexos", "sexo", "Hembra"}};
         for (String[] ruta : rutas) {
@@ -77,7 +77,8 @@ class AuthorizationIntegrationTest {
             String url = "/api/catalogos/" + ruta[0];
             mockMvc.perform(get(url)).andExpect(status().isUnauthorized());
             mockMvc.perform(get(url).header("Authorization", bearer(token(8, Rol.CLIENTE))))
-                    .andExpect(status().isForbidden());
+                    .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(1))
+                    .andExpect(jsonPath("$[0].etiqueta").value(ruta[2]));
             mockMvc.perform(get(url).header("Authorization", bearer(token(6, Rol.ADMIN))))
                     .andExpect(status().isOk()).andExpect(jsonPath("$[0].id").value(1))
                     .andExpect(jsonPath("$[0].etiqueta").value(ruta[2]));
@@ -137,6 +138,13 @@ class AuthorizationIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
                         .bytes(output.toByteArray()));
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .multipart("/api/mascotas/21/foto").file(photo)
+                        .with(request -> { request.setMethod("PUT"); return request; })
+                        .header("Authorization", bearer(token(6, Rol.ADMIN))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.idMascota").value(21));
 
         org.junit.jupiter.api.Assertions.assertFalse(java.nio.file.Files.exists(java.nio.file.Path.of(
                 System.getProperty("java.io.tmpdir"), "vitavet-test-veterinarios", "mascota-21.png")));

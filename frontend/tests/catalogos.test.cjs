@@ -50,6 +50,44 @@ test("catálogo remoto carga opciones y selecciona el dato histórico", async ()
   assert.equal(select.children[1].dataset.id, "25");
 });
 
+test("tipos y sexos reproducen todas las etiquetas del catálogo sin traducirlas", async () => {
+  const tipos = ["Perro", "Gato", "Ave", "Conejo", "Cobaya", "Hámster", "Hurón", "Pez", "Tortuga", "Otro"];
+  const sexos = ["Macho", "Hembra", "No determinado"];
+  const { window } = cargarHelper(async (url, options) => {
+    assert.equal(options.headers.Authorization, "Bearer jwt");
+    const etiquetas = url.endsWith("/tipos-animal") ? tipos : sexos;
+    return { ok: true, json: async () => etiquetas.map((etiqueta, index) => ({ id: index + 1, etiqueta })) };
+  });
+  const tipoSelect = node();
+  const sexoSelect = node();
+
+  await Promise.all([
+    window.VitaVetCatalogos.cargar(tipoSelect, "tipos-animal"),
+    window.VitaVetCatalogos.cargar(sexoSelect, "sexos")
+  ]);
+
+  assert.deepEqual(tipoSelect.children.slice(1).map((option) => option.value), tipos);
+  assert.deepEqual(sexoSelect.children.slice(1).map((option) => option.value), sexos);
+});
+
+test("registro, edición y administración usan los catálogos remotos sin opciones duplicadas", () => {
+  const pages = ["registro-mascota.html", "editar-mascota.html"];
+  for (const page of pages) {
+    const html = fs.readFileSync(path.join(__dirname, "../pages", page), "utf8");
+    assert.match(html, /\.\.\/js\/catalogos\.js/);
+    assert.doesNotMatch(html, /<option value="(?:Perro|Gato|Ave|Conejo|Cobaya|Hámster|Hurón|Pez|Tortuga|Otro|Macho|Hembra|No determinado)"/);
+  }
+  const registration = source("registro-mascota.js");
+  const editing = source("editar-mascota.js");
+  const admin = source("admin-mascotas.js");
+  assert.match(registration, /cargar\(form\.elements\.tipo, "tipos-animal"\)/);
+  assert.match(registration, /cargar\(form\.elements\.sexo, "sexos"\)/);
+  assert.match(editing, /cargar\(form\.elements\.tipo, "tipos-animal", pet\.tipo\)/);
+  assert.match(editing, /cargar\(form\.elements\.sexo, "sexos", pet\.sexo\)/);
+  assert.match(admin, /cargar\(form\.elements\.tipo, "tipos-animal", pet\?\.tipo/);
+  assert.match(admin, /cargar\(form\.elements\.sexo, "sexos", pet\?\.sexo/);
+});
+
 test("alta inicia sin selección y no inventa valores si falta un dato histórico", async () => {
   const { window } = cargarHelper(async () => ({ ok: true,
     json: async () => [{ id: 1, etiqueta: "Perro" }] }));

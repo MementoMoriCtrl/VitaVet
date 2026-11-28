@@ -122,6 +122,7 @@ const updateBookingSummaries = (state) => {
   const pet = state.petName ? {
     name: state.petName,
     image: state.petImage,
+    photoUrl: state.petPhotoUrl,
     description: state.petDescription || "Mascota"
   } : null;
   document.querySelectorAll(".booking-summary-pet").forEach((summary) => {
@@ -129,8 +130,13 @@ const updateBookingSummaries = (state) => {
     const name = summary.querySelector(".booking-summary-pet-name");
     const details = summary.querySelector(".booking-summary-pet-details");
     if (image && pet?.image) {
-      image.src = `../assets/images/mascotas/${pet.image}`;
+      const fallback = `../assets/images/mascotas/${pet.image}`;
       image.alt = `${pet.name}, ${pet.description}`;
+      if (window.VitaVetPetPhotos) {
+        window.VitaVetPetPhotos.setImage(image, pet.photoUrl, fallback, image.alt);
+      } else {
+        image.src = fallback;
+      }
     }
     if (image) image.hidden = !pet?.image;
     if (name) name.textContent = pet?.name || pending;
@@ -741,7 +747,7 @@ const petPresentation = (pet) => {
   const image = isCat ? "nala.jpg" : "milo.jpg";
   const description = [type, pet.raza, Number.isFinite(Number(pet.edad)) ? `${pet.edad} años` : ""]
     .filter(Boolean).join(" · ");
-  return { image, description };
+  return { image, photoUrl: pet.fotoUrl || "", description };
 };
 
 const attachRealSelection = (input, payload) => {
@@ -781,8 +787,13 @@ const renderPetOptions = (pets) => {
     input.value = String(id);
     const image = document.createElement("img");
     image.className = "booking-pet-image";
-    image.src = `../assets/images/mascotas/${presentation.image}`;
     image.alt = `${pet.nombre}, ${presentation.description}`;
+    if (window.VitaVetPetPhotos) {
+      window.VitaVetPetPhotos.setImage(image, presentation.photoUrl,
+        `../assets/images/mascotas/${presentation.image}`, image.alt);
+    } else {
+      image.src = `../assets/images/mascotas/${presentation.image}`;
+    }
     const info = document.createElement("span");
     const name = document.createElement("span");
     name.className = "booking-pet-name";
@@ -803,6 +814,7 @@ const renderPetOptions = (pets) => {
       petSex: pet.sexo || "",
       petAge: pet.edad,
       petImage: presentation.image,
+      petPhotoUrl: presentation.photoUrl,
       petDescription: presentation.description,
       createdAppointment: null,
       createdPayment: null,
@@ -817,7 +829,8 @@ const renderPetOptions = (pets) => {
   } else if (previous.idMascota) {
     saveBookingState({ idMascota: undefined, petId: undefined, pet: undefined, petName: undefined,
       petType: undefined, petBreed: undefined, petSex: undefined, petAge: undefined,
-      petImage: undefined, petDescription: undefined, createdAppointment: null, createdPayment: null, idCita: undefined });
+      petImage: undefined, petPhotoUrl: undefined, petDescription: undefined,
+      createdAppointment: null, createdPayment: null, idCita: undefined });
   }
   grid.hidden = grid.children.length === 0;
   updateBookingSummaries(readBookingState());
@@ -1127,9 +1140,14 @@ const renderCreatedConfirmation = async () => {
     if (petImage) {
       petImage.hidden = !pet;
       if (pet) {
-        const name = String(pet.nombre || "").toLocaleLowerCase("es");
-        petImage.src = `../assets/images/mascotas/${name === "snow" ? "nala.jpg" : "milo.jpg"}`;
         petImage.alt = `${petName}, ${petDetails}`;
+        const fallback = String(pet.tipo || "").toLocaleLowerCase("es").includes("gato")
+          ? "../assets/images/mascotas/nala.jpg" : "../assets/images/mascotas/milo.jpg";
+        if (window.VitaVetPetPhotos) {
+          window.VitaVetPetPhotos.setImage(petImage, pet.fotoUrl, fallback, petImage.alt);
+        } else {
+          petImage.src = fallback;
+        }
       }
     }
     const nameElement = section.querySelector(".booking-summary-pet-name");
