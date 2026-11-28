@@ -1,4 +1,12 @@
 /* Estado temporal compartido por las etapas del registro de citas. */
+const formatBookingPetAge = (years, months = 0) => {
+  const yearCount = Number(years);
+  const monthCount = Number(months || 0);
+  const parts = [];
+  if (Number.isFinite(yearCount) && (yearCount > 0 || monthCount === 0)) parts.push(`${yearCount} ${yearCount === 1 ? "año" : "años"}`);
+  if (Number.isFinite(monthCount) && monthCount > 0) parts.push(`${monthCount} ${monthCount === 1 ? "mes" : "meses"}`);
+  return parts.join(" y ");
+};
 const bookingStorageKey = "vitaVetBooking";
 
 // Lee la reserva temporal compartida entre las etapas.
@@ -66,10 +74,13 @@ const isValidBookingDate = (date) => {
 const isValidBookingTime = (time) => /^\d{2}:\d{2} (AM|PM)$/.test(time || "") && Boolean(toApiBookingTime(time));
 const normalizePaymentMode = (value) => (["now", "clinic"].includes(value) ? value : undefined);
 const normalizePaymentMethod = (value) => {
-  if (["card", "yape"].includes(value)) return value;
+  if (["yape", "plin", "tarjeta"].includes(String(value || "").toLocaleLowerCase("es"))) {
+    return String(value).toLocaleLowerCase("es");
+  }
   const normalized = (value || "").toLocaleLowerCase("es");
-  if (normalized === "tarjeta" || normalized === "card") return "card";
-  if (normalized.includes("yape") || normalized.includes("plin")) return "yape";
+  if (normalized.includes("tarjeta") || normalized === "card") return "tarjeta";
+  if (normalized.includes("plin")) return "plin";
+  if (normalized.includes("yape")) return "yape";
   return undefined;
 };
 
@@ -78,6 +89,27 @@ const bookingApiBase = "http://localhost:8080/api";
 const requestBookingApi = async (token, endpoint, options = {}) => {
   const headers = { Authorization: `Bearer ${token}`, ...(options.body ? { "Content-Type": "application/json" } : {}) };
   const response = await fetch(`${bookingApiBase}${endpoint}`, { ...options, headers });
+  const responseText = await response.text();
+  let data = null;
+  if (responseText.trim()) {
+    try { data = JSON.parse(responseText); } catch { data = null; }
+  }
+  if (!response.ok) {
+    const error = new Error(data?.detail || data?.message || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+};
+const requestBookingMultipart = async (token, endpoint, body) => {
+  let response;
+  try {
+    response = await fetch(`${bookingApiBase}${endpoint}`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}` }, body
+    });
+  } catch {
+    throw new TypeError("No se pudo conectar con el servidor.");
+  }
   const responseText = await response.text();
   let data = null;
   if (responseText.trim()) {
@@ -162,7 +194,8 @@ const updateBookingSummaries = (state) => {
         ? "Pagar ahora"
         : paymentType === "clinic" ? "Pagar en la clínica" : undefined,
       "Método de pago": paymentType === "now"
-        ? paymentMethod === "card" ? "Tarjeta" : paymentMethod === "yape" ? "Yape / Plin" : undefined
+        ? paymentMethod === "yape" ? "Yape" : paymentMethod === "plin" ? "Plin"
+          : paymentMethod === "tarjeta" ? "Tarjeta" : undefined
         : undefined,
       "Precio estimado": state.price
     };
@@ -174,7 +207,8 @@ const updateBookingSummaries = (state) => {
     total.textContent = state.price || pending;
   });
   const paymentButton = document.querySelector('a[href="registro-confirmacion.html"]');
-  if (paymentButton && state.price) paymentButton.textContent = "Registrar cita y pago pendiente";
+  if (paymentButton && state.price) paymentButton.textContent = normalizePaymentMode(state.paymentType) === "clinic"
+    ? "Registrar cita y pago pendiente" : "Registrar cita y pago pendiente de verificación";
   const confirmationText = document.querySelector(".booking-confirmation-text");
   if (confirmationText && state.createdAppointment) {
     confirmationText.textContent = `La cita de ${pet?.name || pending} fue registrada correctamente.`;
@@ -451,30 +485,128 @@ const syncBookingSelections = () => {
   });
 
   const onlinePaymentSection = document.querySelector("#onlinePaymentSection");
-  const cardPaymentFields = document.querySelector("#cardPaymentFields");
-  const yapePaymentFields = document.querySelector("#yapePaymentFields");
   const clinicPaymentMessage = document.querySelector("#clinicPaymentMessage");
   const confirmBookingButton = document.querySelector("#confirmBookingButton");
+  const paymentAmount = document.querySelector("#paymentAmount");
+  const paymentReference = document.querySelector("#paymentReference");
+  const paymentInstructions = document.querySelector("#paymentInstructions");
+  const paymentQrCanvas = document.querySelector("#paymentQrCanvas");
+  const paymentQrImage = document.querySelector("#paymentQrImage");
+  const paymentQrFigure = document.querySelector("#paymentQrFigure");
+  const paymentQrCaption = document.querySelector("#paymentQrCaption");
+  const transferPaymentFields = document.querySelector("#transferPaymentFields");
+  const cardPaymentFields = document.querySelector("#cardPaymentFields");
+  const cardNumberInput = document.querySelector("#cardNumber");
+  const cardHolderInput = document.querySelector("#cardHolder");
+  const cardExpiryInput = document.querySelector("#cardExpiry");
+  const cardCvvInput = document.querySelector("#cardCvv");
+  const operationInput = document.querySelector("#paymentOperation");
+  const proofInput = document.querySelector("#paymentProof");
+  const proofPreview = document.querySelector("#paymentProofPreview");
+  const maxProofBytes = 5 * 1024 * 1024;
+  const allowedProofTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+  let proofObjectUrl = null;
+  let qrGeneration = 0;
+  let qrObjectUrl = null;
+  let proofError = "";
+  const getPaymentReference = (paymentState) => {
+    const reservationKey = [paymentState.idMascota, paymentState.idServicio, paymentState.idVeterinario,
+      paymentState.date, paymentState.time, paymentState.servicePrice].join("|");
+    if (paymentState.paymentReference && paymentState.paymentReferenceFor === reservationKey) {
+      return paymentState.paymentReference;
+    }
+    const randomPart = typeof window.crypto?.randomUUID === "function"
+      ? window.crypto.randomUUID().replaceAll("-", "").toUpperCase()
+      : `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`.toUpperCase();
+    const reference = `VV-REF-${randomPart}`;
+    state = saveBookingState({ paymentReference: reference, paymentReferenceFor: reservationKey });
+    return reference;
+  };
+  const renderPaymentQr = (paymentState, method) => {
+    if (!paymentQrCanvas) return;
+    const generation = ++qrGeneration;
+    const methodLabel = method.toUpperCase();
+    const amount = Number(paymentState.servicePrice);
+    const context = paymentQrCanvas.getContext("2d");
+    if (context) {
+      context.clearRect(0, 0, paymentQrCanvas.width, paymentQrCanvas.height);
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, paymentQrCanvas.width, paymentQrCanvas.height);
+    }
+    if (!Number.isFinite(amount) || amount < 0) {
+      if (paymentQrCaption) paymentQrCaption.textContent = "No se puede generar el QR hasta que el importe de la reserva esté disponible.";
+      return;
+    }
+    const reference = getPaymentReference(paymentState);
+    const amountText = amount.toFixed(2);
+    const qrText = `VITAVET | REFERENCIA DE PAGO | METODO=${methodLabel} | IMPORTE=PEN ${amountText} | REFERENCIA=${reference} | CODIGO INFORMATIVO`;
+    if (paymentReference) paymentReference.textContent = reference;
+    if (qrObjectUrl) URL.revokeObjectURL(qrObjectUrl);
+    qrObjectUrl = null;
+    if (paymentQrImage) paymentQrImage.hidden = true;
+    paymentQrCanvas.hidden = false;
+    if (paymentQrCaption) paymentQrCaption.textContent = "QR informativo: no procesa pagos.";
+    paymentQrCanvas.setAttribute("aria-label", `Código informativo de ${methodLabel}`);
+    if (!window.QRCode?.toCanvas) {
+      if (paymentQrCaption) paymentQrCaption.textContent = "No se pudo generar el código informativo. Recarga la página para intentarlo de nuevo.";
+      return;
+    }
+    window.QRCode.toCanvas(paymentQrCanvas, qrText, {
+      width: 320,
+      margin: 4,
+      errorCorrectionLevel: "Q",
+      color: { dark: "#173b32", light: "#ffffff" }
+    }, (error) => {
+      if (generation !== qrGeneration || !error) return;
+      if (paymentQrCaption) paymentQrCaption.textContent = "No se pudo generar el código informativo. Recarga la página para intentarlo de nuevo.";
+    });
+    const token = sessionStorage.getItem("vitaVetToken");
+    if (!token || !paymentQrImage) return;
+    fetch(`${bookingApiBase}/pagos/qr/${encodeURIComponent(method)}`, {
+      headers: { Authorization: `Bearer ${token}` }, cache: "no-store"
+    }).then(async (response) => {
+      if (!response.ok || generation !== qrGeneration) return;
+      const image = await response.blob();
+      if (!generation || generation !== qrGeneration || !["image/jpeg", "image/png"].includes(image.type)) return;
+      qrObjectUrl = URL.createObjectURL(image);
+      paymentQrImage.src = qrObjectUrl;
+      paymentQrImage.alt = `Código QR configurado para ${methodLabel}`;
+      paymentQrImage.hidden = false;
+      paymentQrCanvas.hidden = true;
+      if (paymentQrCaption) paymentQrCaption.textContent = `QR de ${methodLabel}. Verifica el importe y destinatario en tu aplicación.`;
+      if (paymentInstructions) paymentInstructions.textContent = `Escanea el QR de ${methodLabel} y verifica el importe y destinatario en tu aplicación.`;
+    }).catch(() => { /* El código informativo local permanece disponible. */ });
+  };
   const syncPaymentInterface = (paymentState) => {
     const payingOnline = paymentState.paymentType !== "clinic";
-    const usingCard = paymentState.paymentMethod === "card";
+    const method = normalizePaymentMethod(paymentState.paymentMethod) || "yape";
+    if (confirmBookingButton) {
+      confirmBookingButton.textContent = !payingOnline
+        ? "Registrar cita y pago pendiente"
+        : "Registrar cita y pago pendiente de verificación";
+    }
     if (onlinePaymentSection) onlinePaymentSection.hidden = !payingOnline;
-    if (cardPaymentFields) cardPaymentFields.hidden = !payingOnline || !usingCard;
-    if (yapePaymentFields) yapePaymentFields.hidden = !payingOnline || usingCard;
     if (clinicPaymentMessage) clinicPaymentMessage.hidden = payingOnline;
+    const amount = Number(paymentState.servicePrice);
+    if (paymentAmount) paymentAmount.textContent = Number.isFinite(amount) ? `S/ ${amount.toFixed(2)}` : "—";
+    const wallet = method === "yape" || method === "plin";
+    if (paymentQrFigure) paymentQrFigure.hidden = !payingOnline || !wallet;
+    if (transferPaymentFields) transferPaymentFields.hidden = !payingOnline || !wallet;
+    if (cardPaymentFields) cardPaymentFields.hidden = !payingOnline || method !== "tarjeta";
+    if (payingOnline && method === "tarjeta") {
+      if (paymentInstructions) paymentInstructions.textContent = "La solicitud quedará pendiente. No se procesará un cargo mientras VitaVet no cuente con una pasarela de pago.";
+      if (qrGeneration) qrGeneration += 1;
+      [cardNumberInput, cardHolderInput, cardExpiryInput, cardCvvInput].forEach(clearFieldError);
+    } else if (payingOnline) {
+      const methodLabel = method === "plin" ? "Plin" : "Yape";
+      if (paymentInstructions) paymentInstructions.textContent = `Escanea el QR de ${methodLabel} y verifica el importe y destinatario en tu aplicación.`;
+      renderPaymentQr(paymentState, method);
+    }
     paymentMethodButtons.forEach((button) => {
-      const selected = button.dataset.paymentMethod === paymentState.paymentMethod;
+      const selected = button.dataset.paymentMethod === method;
       button.classList.toggle("btn-outline", selected);
       button.classList.toggle("btn-secondary", !selected);
       button.setAttribute("aria-pressed", String(selected));
-    });
-    [cardPaymentFields, yapePaymentFields].forEach((fields) => {
-      if (!fields || !fields.hidden) return;
-      fields.querySelectorAll("input").forEach((input) => {
-        input.removeAttribute("aria-invalid");
-        const error = document.getElementById(`${input.id}-error`);
-        if (error) { error.textContent = ""; error.hidden = true; }
-      });
     });
     updateBookingSummaries(paymentState);
   };
@@ -482,13 +614,23 @@ const syncBookingSelections = () => {
   paymentMethodButtons.forEach((button) => {
     button.addEventListener("click", () => {
       state = saveBookingState({ paymentMethod: button.dataset.paymentMethod });
+      if (button.dataset.paymentMethod !== "tarjeta") {
+        [cardNumberInput, cardHolderInput, cardExpiryInput, cardCvvInput].forEach((input) => {
+          if (input) input.value = "";
+        });
+      }
       syncPaymentInterface(state);
     });
   });
   document.querySelectorAll('input[name="paymentType"]').forEach((input) => {
     input.addEventListener("change", () => {
       const updates = { paymentType: input.value };
-      if (input.value === "clinic") updates.paymentMethod = "";
+      if (input.value === "clinic") {
+        updates.paymentMethod = "";
+        [cardNumberInput, cardHolderInput, cardExpiryInput, cardCvvInput].forEach((field) => {
+          if (field) field.value = "";
+        });
+      }
       else if (!normalizePaymentMethod(state.paymentMethod)) {
         updates.paymentMethod = paymentMethodButtons[0]?.dataset.paymentMethod || "";
       }
@@ -497,13 +639,6 @@ const syncBookingSelections = () => {
     });
   });
 
-  const cardInputs = {
-    number: document.querySelector("#card-number"),
-    holder: document.querySelector("#card-holder"),
-    expiry: document.querySelector("#card-expiry"),
-    cvv: document.querySelector("#card-cvv")
-  };
-  const yapePhoneInput = document.querySelector("#yape-phone");
   const showFieldError = (input, message) => {
     if (!input) return false;
     const error = document.getElementById(`${input.id}-error`);
@@ -517,32 +652,87 @@ const syncBookingSelections = () => {
     const error = document.getElementById(`${input.id}-error`);
     if (error) { error.textContent = ""; error.hidden = true; }
   };
-  Object.values(cardInputs).concat(yapePhoneInput).filter(Boolean).forEach((input) => {
+  [operationInput, proofInput].filter(Boolean).forEach((input) => {
     input.addEventListener("input", () => clearFieldError(input));
+    input.addEventListener("change", () => clearFieldError(input));
   });
 
-  // Valida los datos de pago de demostración; no realiza cobros.
+  const showProofError = (message) => {
+    proofError = message || "";
+    if (!proofInput) return;
+    if (message) showFieldError(proofInput, message);
+    else clearFieldError(proofInput);
+  };
+  proofInput?.addEventListener("change", () => {
+    if (proofObjectUrl) URL.revokeObjectURL(proofObjectUrl);
+    proofObjectUrl = null;
+    const file = proofInput.files?.[0] || null;
+    showProofError("");
+    if (proofPreview) { proofPreview.hidden = true; proofPreview.removeAttribute("src"); }
+    if (!file) return;
+    const extension = file.name.split(".").pop()?.toLowerCase();
+    if (!allowedProofTypes.has(file.type) || !["jpg", "jpeg", "png", "webp"].includes(extension)
+        || file.size > maxProofBytes) {
+      const tooLarge = file.size > maxProofBytes;
+      proofInput.value = "";
+      showProofError(tooLarge ? "El comprobante no debe superar 5 MB." : "Selecciona una imagen JPG, JPEG, PNG o WEBP.");
+      return;
+    }
+    proofObjectUrl = URL.createObjectURL(file);
+    if (proofPreview) { proofPreview.src = proofObjectUrl; proofPreview.hidden = false; }
+  });
+
+  const prepareProof = async (file) => {
+    if (file.type !== "image/webp") return file;
+    const bitmap = await createImageBitmap(file);
+    try {
+      if (bitmap.width > 4096 || bitmap.height > 4096 || bitmap.width * bitmap.height > 12_000_000) {
+        throw new Error("El comprobante excede las dimensiones permitidas.");
+      }
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("No se pudo preparar el comprobante WEBP.");
+      context.drawImage(bitmap, 0, 0);
+      const png = await new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!png) throw new Error("No se pudo convertir el comprobante WEBP.");
+      return new File([png], file.name.replace(/\.webp$/i, ".png"), { type: "image/png" });
+    } finally { bitmap.close?.(); }
+  };
+
+  // Card values are validated and discarded in-browser; only the method reaches VitaVet.
   confirmBookingButton?.addEventListener("click", (event) => {
     const currentPayment = readBookingState();
     if (currentPayment.paymentType === "clinic") return;
+    const selectedMethod = normalizePaymentMethod(currentPayment.paymentMethod) || "yape";
+    if (selectedMethod === "tarjeta") {
+      const errors = window.VitaVetCardValidation?.validate({
+        number: cardNumberInput?.value,
+        holder: cardHolderInput?.value,
+        expiry: cardExpiryInput?.value,
+        cvv: cardCvvInput?.value
+      }) || [{ field: "cardNumber", message: "No se pudo validar los datos de la tarjeta." }];
+      if (errors.length) {
+        event.preventDefault();
+        errors.forEach(({ field, message }) => showFieldError(document.getElementById(field), message));
+        document.getElementById(errors[0].field)?.focus();
+        return;
+      }
+      [cardNumberInput, cardHolderInput, cardExpiryInput, cardCvvInput].forEach((input) => {
+        if (input) input.value = "";
+      });
+      return;
+    }
     const errors = [];
-    if (currentPayment.paymentMethod === "yape") {
-      const phone = yapePhoneInput?.value.trim().replace(/[\s-]/g, "") || "";
-      if (!phone) errors.push([yapePhoneInput, "Ingresa tu número de celular."]);
-      else if (!/^9\d{8}$/.test(phone)) errors.push([yapePhoneInput, "Ingresa un número de celular válido de 9 dígitos."]);
-    } else {
-      const number = cardInputs.number?.value.trim() || "";
-      const digits = number.replace(/\s/g, "");
-      const holder = cardInputs.holder?.value.trim() || "";
-      const expiry = cardInputs.expiry?.value.trim() || "";
-      const cvv = cardInputs.cvv?.value.trim() || "";
-      if (!number) errors.push([cardInputs.number, "Ingresa el número de tarjeta."]);
-      else if (!/^[\d ]+$/.test(number) || !/^\d{13,19}$/.test(digits)) errors.push([cardInputs.number, "Ingresa entre 13 y 19 dígitos para la tarjeta."]);
-      if (!holder) errors.push([cardInputs.holder, "Ingresa el nombre del titular."]);
-      if (!expiry) errors.push([cardInputs.expiry, "Ingresa el vencimiento (MM/AA)."]);
-      else if (!/^(0[1-9]|1[0-2])\/\d{2}$/.test(expiry)) errors.push([cardInputs.expiry, "Usa el formato MM/AA."]);
-      if (!cvv) errors.push([cardInputs.cvv, "Ingresa el CVV."]);
-      else if (!/^\d{3,4}$/.test(cvv)) errors.push([cardInputs.cvv, "El CVV debe tener 3 o 4 dígitos."]);
+    const operation = operationInput?.value.trim() || "";
+    const file = proofInput?.files?.[0];
+    if (!operation) errors.push([operationInput, "Ingresa el número de operación."]);
+    else if (operation.length > 80) errors.push([operationInput, "El número de operación no debe superar 80 caracteres."]);
+    if (proofError) errors.push([proofInput, proofError]);
+    else if (!file) errors.push([proofInput, "Adjunta la imagen del comprobante."]);
+    else if (file.size > maxProofBytes || !allowedProofTypes.has(file.type)) {
+      errors.push([proofInput, "El comprobante debe ser JPG, JPEG, PNG o WEBP y no superar 5 MB."]);
     }
     if (errors.length) {
       event.preventDefault();
@@ -586,8 +776,15 @@ const syncBookingSelections = () => {
 
     creatingAppointment = true;
     confirmBookingButton.setAttribute("aria-disabled", "true");
-    confirmBookingButton.textContent = "Registrando cita y pago...";
-    setBookingMessage(createMessage, "Registrando la cita y el pago pendiente...");
+    const selectedPaymentMethod = normalizePaymentMethod(currentBooking.paymentMethod) || "yape";
+    const clinicPayment = currentBooking.paymentType === "clinic";
+    const cardRequest = !clinicPayment && selectedPaymentMethod === "tarjeta";
+    confirmBookingButton.textContent = clinicPayment ? "Registrando reserva..."
+      : cardRequest ? "Registrando solicitud..." : "Registrando cita y pago...";
+    setBookingMessage(createMessage, clinicPayment
+      ? "Registrando la cita programada y el pago pendiente para recepción..."
+      : cardRequest ? "Registrando la cita programada y la solicitud de pago pendiente..."
+        : "Registrando la cita programada y el pago para verificación...");
     let appointment = null;
     try {
       const services = await requestBookingApi(token, "/servicios");
@@ -657,19 +854,21 @@ const syncBookingSelections = () => {
       let payment = await findExistingPayment();
       if (!payment) {
         const paymentType = normalizePaymentMode(bookingWithAppointment.paymentType);
-        const paymentMethod = normalizePaymentMethod(bookingWithAppointment.paymentMethod);
-        const paymentPayload = {
-          idCita: Number(appointment.idCita),
-          modalidad: paymentType === "clinic" ? "presencial" : "online",
-          metodo: paymentType === "clinic" ? "efectivo" : paymentMethod === "yape" ? "yape" : "tarjeta",
-          monto: servicePrice,
-          estado: "Pendiente"
-        };
+        const paymentMethod = paymentType === "clinic" ? "efectivo"
+          : normalizePaymentMethod(bookingWithAppointment.paymentMethod) || "yape";
+        const cardPayment = paymentType !== "clinic" && paymentMethod === "tarjeta";
+        const paymentForm = new FormData();
+        paymentForm.append("idCita", String(appointment.idCita));
+        paymentForm.append("modalidad", paymentType === "clinic" ? "presencial" : "online");
+        paymentForm.append("metodo", paymentMethod);
+        paymentForm.append("numeroOperacion", paymentType === "clinic" || cardPayment ? "" : (operationInput?.value.trim() || ""));
+        if (paymentType !== "clinic" && !cardPayment) {
+          const originalProof = proofInput?.files?.[0];
+          if (!originalProof) throw new Error("Adjunta el comprobante de pago.");
+          paymentForm.append("comprobante", await prepareProof(originalProof));
+        }
         try {
-          payment = await requestBookingApi(token, "/pagos", {
-            method: "POST",
-            body: JSON.stringify(paymentPayload)
-          });
+          payment = await requestBookingMultipart(token, "/pagos/registrar", paymentForm);
         } catch (paymentError) {
           // Una respuesta perdida puede ocultar un guardado exitoso; reconcilia antes de reintentar.
           if ([400, 401, 403, 404, 409].includes(paymentError.status)) throw paymentError;
@@ -720,7 +919,7 @@ const syncBookingSelections = () => {
     } finally {
       creatingAppointment = false;
       confirmBookingButton.removeAttribute("aria-disabled");
-      confirmBookingButton.textContent = "Registrar cita y pago pendiente";
+      syncPaymentInterface(readBookingState());
     }
   });
   if (paymentMethodButtons.length || onlinePaymentSection) syncPaymentInterface(state);
@@ -745,7 +944,7 @@ const petPresentation = (pet) => {
   const type = String(pet.tipo || "");
   const isCat = type.toLocaleLowerCase("es").includes("gato");
   const image = isCat ? "nala.jpg" : "milo.jpg";
-  const description = [type, pet.raza, Number.isFinite(Number(pet.edad)) ? `${pet.edad} años` : ""]
+  const description = [type, pet.raza, Number.isFinite(Number(pet.edad)) ? formatBookingPetAge(pet.edad, pet.edadMeses) : ""]
     .filter(Boolean).join(" · ");
   return { image, photoUrl: pet.fotoUrl || "", description };
 };
@@ -862,9 +1061,7 @@ const renderServiceOptions = (services) => {
     header.append(title, priceLabel);
     const description = document.createElement("span");
     description.className = "booking-option-description";
-    const duration = Number(service.duracionMinutos);
-    description.textContent = [service.descripcion, Number.isFinite(duration) && duration > 0
-      ? `${duration} min` : ""].filter(Boolean).join(" · ");
+    description.textContent = service.descripcion || "";
     label.append(input, header, description);
     grid.append(label);
     attachRealSelection(input, {
@@ -1116,7 +1313,7 @@ const renderCreatedConfirmation = async () => {
     const veterinarian = veterinarians.find((item) => Number(item.idVeterinario) === Number(appointment.idVeterinario));
     const petName = pet?.nombre || "No disponible";
     const petDetails = pet
-      ? [pet.tipo, pet.raza, pet.edad !== undefined && pet.edad !== null ? `${pet.edad} años` : ""].filter(Boolean).join(" · ") || "Mascota"
+      ? [pet.tipo, pet.raza, pet.edad !== undefined && pet.edad !== null ? formatBookingPetAge(pet.edad, pet.edadMeses) : ""].filter(Boolean).join(" · ") || "Mascota"
       : "No disponible";
     const date = formatApiDate(appointment.fecha, "No disponible");
     const time = formatApiTime(appointment.hora, "No disponible");
@@ -1125,16 +1322,36 @@ const renderCreatedConfirmation = async () => {
     const vetName = veterinarian
       ? [veterinarian.nombre, veterinarian.apellido].filter(Boolean).join(" ") || "No disponible"
       : "No disponible";
-    const modalityLabels = { online: "Pagar ahora", presencial: "Pagar en la clínica" };
-    const methodLabels = { tarjeta: "Tarjeta", yape: "Yape / Plin", efectivo: "Efectivo" };
+    const modalityLabels = { online: "Pago en línea", presencial: "Pago presencial" };
+    const methodLabels = { yape: "Yape", plin: "Plin", tarjeta: "Tarjeta", efectivo: "Efectivo" };
     const modality = modalityLabels[String(payment.modalidad || "").toLocaleLowerCase("es")] || "No disponible";
     const method = methodLabels[String(payment.metodo || "").toLocaleLowerCase("es")] || "No disponible";
 
     const title = document.querySelector("#confirmation-title");
-    if (title) title.textContent = "Cita registrada";
     const confirmationText = section.querySelector(".booking-confirmation-text");
+    const normalizedPaymentState = String(payment.estado || "").trim().toUpperCase();
+    const isClinicReservation = String(payment.modalidad || "").toLowerCase() === "presencial"
+      && String(payment.metodo || "").toLowerCase() === "efectivo"
+      && ["PENDIENTE", "PENDIENTE_VERIFICACION"].includes(normalizedPaymentState);
+    const paymentStateLabels = {
+      PENDIENTE: "Pendiente",
+      PENDIENTE_VERIFICACION: "Pendiente de verificación",
+      VERIFICADO: "Verificado",
+      PAGADO: "Pagado",
+      RECHAZADO: "Rechazado"
+    };
+    const paymentStateLabel = String(payment.modalidad || "").toLowerCase() === "online"
+      && payment.comprobanteRef && normalizedPaymentState === "PENDIENTE"
+      ? "Pendiente de verificación"
+      : paymentStateLabels[normalizedPaymentState] || payment.estado || "No disponible";
+    if (title) title.textContent = isClinicReservation ? "Reserva confirmada" : "Cita registrada";
+    const confirmationPdfTitle = document.querySelector(".booking-confirmation-pdf .section-title");
+    const pdfButtonLabel = isClinicReservation ? "Descargar constancia de reserva" : "Descargar constancia de pago";
+    if (confirmationPdfTitle) confirmationPdfTitle.textContent = isClinicReservation ? "Constancia de reserva" : "Constancia de pago";
     if (confirmationText) {
-      confirmationText.textContent = `La cita #${appointment.idCita} de ${petName} fue registrada. El pago #${payment.idPago} figura como ${payment.estado || "No disponible"}. No se procesó ningún cobro real.`;
+      confirmationText.textContent = isClinicReservation
+        ? `La cita #${appointment.idCita} de ${petName} está ${appointment.estado || "PROGRAMADA"}. El pago se realizará en recepción y figura como pendiente.`
+        : `La cita #${appointment.idCita} de ${petName} está ${appointment.estado || "PROGRAMADA"}. El pago #${payment.idPago} figura como: ${paymentStateLabel}${String(payment.metodo || "").toLowerCase() === "tarjeta" && normalizedPaymentState !== "VERIFICADO" ? "; no se procesó ningún cobro" : ""}.`;
     }
     const petImage = section.querySelector(".booking-summary-image");
     if (petImage) {
@@ -1155,11 +1372,36 @@ const renderCreatedConfirmation = async () => {
     const detailsElement = section.querySelector(".booking-summary-pet-details");
     if (detailsElement) detailsElement.textContent = petDetails;
     const appointmentStatus = section.querySelector(".booking-summary-pet .confirmed");
-    if (appointmentStatus) appointmentStatus.textContent = appointment.estado || "No disponible";
+    if (appointmentStatus) {
+      appointmentStatus.textContent = appointment.estado || "No disponible";
+      const status = String(appointment.estado || "").trim().toLocaleUpperCase("es");
+      appointmentStatus.className = status === "PROGRAMADA" ? "scheduled"
+        : status === "COMPLETADA" ? "completed"
+          : status === "CANCELADA" ? "cancelled" : "confirmed";
+    }
 
     const normalizeLabel = (text) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es").trim();
+    const ensureConfirmationRow = (label) => {
+      const rows = section.querySelectorAll(".booking-summary-row");
+      const existing = Array.from(rows).find((row) => normalizeLabel(row.querySelector(".booking-summary-label")?.textContent) === normalizeLabel(label));
+      if (existing) return existing;
+      const row = document.createElement("div");
+      row.className = "booking-summary-row";
+      const labelElement = document.createElement("span");
+      labelElement.className = "booking-summary-label";
+      labelElement.textContent = label;
+      const valueElement = document.createElement("span");
+      valueElement.className = "booking-summary-value";
+      row.append(labelElement, valueElement);
+      section.querySelector(".booking-summary-list")?.append(row);
+      return row;
+    };
+    ensureConfirmationRow("Estado de cita");
+    ensureConfirmationRow("Número de operación");
+
     const values = {
       "id de cita": String(appointment.idCita),
+      "estado de cita": appointment.estado || "No disponible",
       servicio: service?.nombre || "No disponible",
       veterinario: vetName,
       especialidad: veterinarian?.especialidad || "No disponible",
@@ -1167,6 +1409,7 @@ const renderCreatedConfirmation = async () => {
       "monto registrado": amountLabel,
       "modalidad de pago": modality,
       "metodo de pago": method,
+      "numero de operacion": payment.numeroOperacion || (isClinicReservation ? "No aplica (pago presencial)" : "No disponible"),
       "id de pago": String(payment.idPago),
       "estado del pago": payment.estado || "No disponible"
     };
@@ -1178,6 +1421,53 @@ const renderCreatedConfirmation = async () => {
       if (value && Object.prototype.hasOwnProperty.call(values, label)) value.textContent = values[label];
     });
 
+    const pdfDescription = document.querySelector("#confirmationPdfDescription");
+    if (pdfDescription) {
+      pdfDescription.textContent = isClinicReservation
+        ? "La constancia confirma la reserva registrada. El pago queda pendiente para realizarse en recepción."
+        : String(payment.metodo || "").toLowerCase() === "tarjeta" && normalizedPaymentState !== "VERIFICADO"
+          ? "La constancia mostrará la solicitud pendiente; no se procesó un cobro con tarjeta."
+          : `Descarga la constancia con el estado actual del pago: ${paymentStateLabel}.`;
+    }
+    const pdfButton = document.querySelector("#downloadPaymentPdfButton");
+    const pdfMessage = document.querySelector("#confirmationPdfMessage");
+    if (pdfButton) pdfButton.textContent = pdfButtonLabel;
+    pdfButton?.addEventListener("click", async () => {
+      if (pdfButton.disabled) return;
+      pdfButton.disabled = true;
+      pdfButton.textContent = "Generando PDF...";
+      if (pdfMessage) { pdfMessage.hidden = true; pdfMessage.textContent = ""; }
+      try {
+        const response = await fetch(`${bookingApiBase}/pagos/${encodeURIComponent(payment.idPago)}/pdf`, {
+          headers: { Authorization: `Bearer ${token}` }, cache: "no-store"
+        });
+        if (!response.ok) {
+          const error = new Error(response.status === 404 ? "No se encontró el pago para generar el PDF."
+            : response.status === 401 ? "Tu sesión expiró. Inicia sesión nuevamente."
+              : response.status === 403 ? "No tienes permiso para descargar este documento."
+                : "No se pudo generar el comprobante PDF.");
+          error.status = response.status;
+          throw error;
+        }
+        const blob = await response.blob();
+        if (!blob.size || !blob.type.toLowerCase().includes("application/pdf")) {
+          throw new Error("El servidor devolvió un documento vacío o no válido.");
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = isClinicReservation
+          ? `vitavet-reserva-${appointment.idCita}.pdf` : `vitavet-pago-${payment.idPago}.pdf`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        if (pdfMessage) { pdfMessage.textContent = "El comprobante PDF se descargó correctamente."; pdfMessage.hidden = false; }
+      } catch (error) {
+        if (pdfMessage) { pdfMessage.textContent = error.message || "No se pudo descargar el comprobante PDF."; pdfMessage.hidden = false; }
+      } finally {
+        pdfButton.disabled = false;
+        pdfButton.textContent = pdfButtonLabel;
+      }
+    });
     message.hidden = true;
     section.hidden = false;
   } catch (error) {

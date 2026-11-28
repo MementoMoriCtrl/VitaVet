@@ -1,5 +1,13 @@
 /* Carga el listado real de mascotas para la vista Mis mascotas. */
 (() => {
+  const formatPetsPageAge = (years, months = 0) => {
+    const yearCount = Number(years);
+    const monthCount = Number(months || 0);
+    const parts = [];
+    if (Number.isFinite(yearCount) && (yearCount > 0 || monthCount === 0)) parts.push(`${yearCount} ${yearCount === 1 ? "año" : "años"}`);
+    if (Number.isFinite(monthCount) && monthCount > 0) parts.push(`${monthCount} ${monthCount === 1 ? "mes" : "meses"}`);
+    return parts.join(" y ");
+  };
   const userMenuButton = document.querySelector(".dashboard-user-trigger");
   const userMenuText = userMenuButton?.querySelector("span");
   const currentUser = window.VitaVetAuth?.getCurrentUser?.();
@@ -66,7 +74,7 @@
       }
       if (label === "Tipo" && value) value.textContent = tipo;
       if (label === "Raza" && value) value.textContent = raza;
-      if (label === "Edad" && value) value.textContent = `${pet.edad} años`;
+      if (label === "Edad" && value) value.textContent = formatPetsPageAge(pet.edad, pet.edadMeses);
     });
 
     card.querySelector(".badge-success")?.setAttribute("hidden", "");

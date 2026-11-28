@@ -371,6 +371,7 @@ input:focus {
 
 .confirmed,
 .scheduled,
+.cancelled,
 .completed,
 .pending {
   display: inline-flex;
@@ -393,6 +394,13 @@ input:focus {
   color: #2d6f9d;
 }
 
+.cancelled {
+  background-color: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.12);
+}
+
 .completed {
   background-color: #edf7ef;
   color: #3d7a4d;
@@ -401,6 +409,116 @@ input:focus {
 .pending {
   background-color: #fff3d9;
   color: #a66d1d;
+}
+
+.client-payments-content {
+  padding-top: 2rem;
+  padding-bottom: 3rem;
+}
+
+.client-payments-list {
+  display: grid;
+  gap: 1rem;
+}
+
+.client-payment-card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.client-payment-heading,
+.client-payment-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.client-payment-heading {
+  margin-bottom: 1rem;
+}
+
+.client-payment-heading h2 {
+  margin: 0;
+  font-size: var(--font-size-lg);
+}
+
+.client-payment-status {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 0.35rem 0.75rem;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.client-payment-status.is-pending {
+  background: #fff3d9;
+  color: #a66d1d;
+}
+
+.client-payment-status.is-verification {
+  background: #e7f1fb;
+  color: #286b9b;
+}
+
+.client-payment-status.is-verified {
+  background: var(--color-success-light);
+  color: var(--color-success);
+}
+
+.client-payment-status.is-rejected {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.client-payment-fields,
+.client-payment-detail {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 1.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.client-payment-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.client-payment-field-label {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.client-payment-field-value {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.client-payment-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+.client-payment-feedback {
+  margin: 0.75rem 0 0;
+  color: var(--color-danger, #b91c1c);
+}
+
+@media (max-width: 600px) {
+  .client-payment-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .client-payment-fields,
+  .client-payment-detail {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Contenedores y utilidades generales de estructura. */
@@ -720,6 +838,10 @@ input:focus {
   gap: 1rem;
 }
 
+.care-list[hidden] {
+  display: none;
+}
+
 .care-card {
   display: flex;
   align-items: center;
@@ -728,6 +850,10 @@ input:focus {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background-color: var(--color-surface);
+}
+
+.care-card > div {
+  min-width: 0;
 }
 
 .care-icon {
@@ -754,13 +880,17 @@ input:focus {
 }
 
 .care-label {
+  display: block;
   margin-bottom: 0.15rem;
   color: var(--color-primary);
+  overflow-wrap: anywhere;
 }
 
 .care-date {
+  display: block;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
 }
 
 .dashboard-footer .footer-content {
@@ -2196,8 +2326,10 @@ input:focus {
 }
 
 .booking-option {
-  display: block;
+  display: flex;
+  flex-direction: column;
   height: 100%;
+  min-width: 0;
   padding: 1.25rem;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -2237,9 +2369,13 @@ input:focus {
 }
 
 .booking-option-title {
+  display: block;
+  min-width: 0;
   color: var(--color-primary);
   font-size: var(--font-size-lg);
-  font-weight: 700;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .booking-option-price {
@@ -2250,8 +2386,13 @@ input:focus {
 }
 
 .booking-option-description {
+  display: block;
+  min-width: 0;
+  margin-top: 0.5rem;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .booking-veterinarian-grid {
@@ -2556,14 +2697,93 @@ input:focus {
 
 .booking-payment-fields[hidden],
 #onlinePaymentSection[hidden],
+#transferPaymentFields[hidden],
+#cardPaymentFields[hidden],
+#paymentQrFigure[hidden],
+#paymentQrCanvas[hidden],
+#paymentQrImage[hidden],
+#paymentProofPreview[hidden],
 .booking-clinic-message[hidden] {
   display: none;
 }
 
-.booking-payment-demo-note {
-  margin: 0 0 1rem;
+.booking-payment-qr {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  margin: 1rem 0;
+}
+
+#paymentQrCanvas {
+  display: block;
+  width: min(100%, 320px);
+  height: auto;
+  aspect-ratio: 1;
+  image-rendering: pixelated;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: #fff;
+}
+
+#paymentQrImage {
+  display: block;
+  width: min(100%, 320px);
+  aspect-ratio: 1;
+  object-fit: contain;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: #fff;
+}
+
+.booking-card-fields {
+  margin: 1.5rem 0 0;
+  padding: 1.25rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.booking-card-fields legend {
+  padding: 0 0.5rem;
+  font-weight: 700;
+}
+
+.booking-card-fields-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.booking-confirmation-pdf {
+  margin: 1.5rem 0;
+  padding: 1.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+.booking-confirmation-pdf > p:not([role="status"]) {
+  margin-bottom: 1.5rem;
+}
+
+.booking-confirmation-pdf > button {
+  display: block;
+  margin: 0 auto;
+}
+
+.booking-confirmation-pdf [role="status"] {
+  margin: 0.75rem 0 0;
+}
+
+#paymentQrCaption {
+  max-width: 28rem;
+  text-align: center;
+}
+
+#paymentQrCaption {
+  margin-top: 0.5rem;
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
+  font-weight: 400;
 }
 
 .payment-field-error {

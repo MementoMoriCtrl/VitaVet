@@ -5,19 +5,26 @@
   const generations = new WeakMap();
   let generation = 0;
 
-  const setImage = async (image, photoUrl, fallbackUrl, altText) => {
+  const releaseImage = (image) => {
     if (!image) return;
-    const requestGeneration = ++generation;
-    generations.set(image, requestGeneration);
+    generations.set(image, ++generation);
     const previousUrl = objectUrls.get(image);
     if (previousUrl) URL.revokeObjectURL(previousUrl);
     objectUrls.delete(image);
+  };
+
+  const setImage = async (image, photoUrl, fallbackUrl, altText, expectedPetId) => {
+    if (!image) return;
+    releaseImage(image);
+    const requestGeneration = ++generation;
+    generations.set(image, requestGeneration);
     image.src = fallbackUrl;
     image.alt = altText || "Fotografía de mascota";
 
     const path = String(photoUrl || "");
     const token = sessionStorage.getItem("vitaVetToken");
-    if (!token || !/^\/api\/mascotas\/\d+\/foto$/.test(path)) return;
+    const pathMatch = /^\/api\/mascotas\/(\d+)\/foto$/.exec(path);
+    if (!token || !pathMatch || (expectedPetId != null && Number(pathMatch[1]) !== Number(expectedPetId))) return;
 
     try {
       const response = await fetch(`${apiOrigin}${path}`, {
@@ -40,5 +47,5 @@
     }
   };
 
-  window.VitaVetPetPhotos = { setImage };
+  window.VitaVetPetPhotos = { setImage, releaseImage };
 })();

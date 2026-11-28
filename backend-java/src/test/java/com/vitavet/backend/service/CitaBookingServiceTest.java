@@ -48,6 +48,7 @@ class CitaBookingServiceTest {
         when(citaRepository.save(requested)).thenReturn(requested);
 
         assertSame(requested, bookingService.reservar(requested));
+        assertEquals("Programada", requested.getEstado());
 
         InOrder order = inOrder(veterinarioRepository, servicioRepository, citaRepository);
         order.verify(veterinarioRepository).findByIdForUpdate(1);

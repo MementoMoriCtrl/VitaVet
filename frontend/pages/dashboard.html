@@ -37,6 +37,7 @@
           <a class="nav-link nav-link-active" href="dashboard.html" aria-current="page">Inicio</a>
           <a class="nav-link" href="mascotas.html">Mis mascotas</a>
           <a class="nav-link" href="citas.html">Mis citas</a>
+          <a class="nav-link" href="pagos.html">Mis pagos</a>
         </div>
 
         <div class="header-actions dashboard-header-actions">
@@ -172,33 +173,8 @@
           <div class="dashboard-section-title">
             <h2 id="care-title" class="section-title">Próximos cuidados</h2>
           </div>
-
-          <div class="care-list">
-            <article class="care-card">
-              <span class="care-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" focusable="false">
-                  <path fill="currentColor" d="M12 2a5 5 0 0 0-5 5c0 1.8.94 3.38 2.35 4.27A7 7 0 0 0 5 17.5V22h14v-4.5a7 7 0 0 0-4.35-6.23A5 5 0 0 0 12 2Zm0 2a3 3 0 1 1 0 6 3 3 0 0 1 0-6Zm-5 14.5a5 5 0 0 1 10 0V20H7v-1.5Z" />
-                </svg>
-              </span>
-              <div>
-                <p class="care-pet">Snow</p>
-                <span class="care-label">Vacunación anual</span>
-                <span class="care-date">08 octubre 2026</span>
-              </div>
-            </article>
-            <article class="care-card">
-              <span class="care-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" focusable="false">
-                  <path fill="currentColor" d="M12 3a9 9 0 1 0 9 9 9.01 9.01 0 0 0-9-9Zm0 2a7 7 0 1 1-7 7 7.01 7.01 0 0 1 7-7Zm-1 2v5.41l3.3 3.3 1.4-1.42-2.7-2.7V7h-2Z" />
-                </svg>
-              </span>
-              <div>
-                <p class="care-pet">Snow</p>
-                <span class="care-label">Desparasitación</span>
-                <span class="care-date">08 noviembre 2026</span>
-              </div>
-            </article>
-          </div>
+          <p id="upcomingCareMessage" class="care-empty-message" role="status" aria-live="polite">Cargando cuidados próximos…</p>
+          <div class="care-list" id="upcomingCareList" aria-live="polite" hidden></div>
         </section>
       </div>
     </main>
@@ -218,6 +194,7 @@
     <script src="../js/mascota-fotos.js" defer></script>
     <script src="../js/appointments.js" defer></script>
     <script src="../js/perfil.js" defer></script>
+    <script src="../js/upcoming-care.js" defer></script>
     <script src="../js/dashboard.js" defer></script>
   </body>
 </html>

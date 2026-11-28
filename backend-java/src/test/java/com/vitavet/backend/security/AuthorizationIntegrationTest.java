@@ -27,6 +27,7 @@ import com.vitavet.backend.model.Usuario;
 import com.vitavet.backend.model.Veterinario;
 import com.vitavet.backend.repository.CitaRepository;
 import com.vitavet.backend.repository.MascotaRepository;
+import com.vitavet.backend.repository.RegistroClinicoRepository;
 import com.vitavet.backend.repository.PagoRepository;
 import com.vitavet.backend.repository.ServicioRepository;
 import com.vitavet.backend.repository.UsuarioRepository;
@@ -53,7 +54,8 @@ import org.mockito.ArgumentCaptor;
                 + "org.springframework.boot.hibernate.autoconfigure.HibernateJpaAutoConfiguration,"
                 + "org.springframework.boot.data.jpa.autoconfigure.DataJpaRepositoriesAutoConfiguration",
         "vitavet.veterinarios.image-directory=${java.io.tmpdir}/vitavet-test-veterinarios",
-        "vitavet.mascotas.image-directory=${java.io.tmpdir}/vitavet-test-private-pets"
+        "vitavet.mascotas.image-directory=${java.io.tmpdir}/vitavet-test-private-pets",
+        "vitavet.pagos.image-directory=${java.io.tmpdir}/vitavet-test-private-payments"
 })
 @AutoConfigureMockMvc
 class AuthorizationIntegrationTest {
@@ -158,6 +160,158 @@ class AuthorizationIntegrationTest {
     }
 
     @Test
+    void clienteRegistraYapePlinConMontoDelServicioYComprobantePrivado() throws Exception {
+        java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(2, 2,
+                java.awt.image.BufferedImage.TYPE_INT_RGB), "png", output);
+        Servicio service = servicioParaReserva();
+        service.setPrecio(87.50);
+        when(servicioRepository.findById(1)).thenReturn(Optional.of(service));
+        java.util.concurrent.atomic.AtomicInteger paymentIds = new java.util.concurrent.atomic.AtomicInteger(150);
+        java.util.List<Pago> savedPayments = new java.util.ArrayList<>();
+        when(pagoRepository.saveAndFlush(any(Pago.class))).thenAnswer(invocation -> {
+            Pago pago = invocation.getArgument(0);
+            pago.setIdPago(paymentIds.incrementAndGet());
+            return pago;
+        });
+        when(pagoRepository.save(any(Pago.class))).thenAnswer(invocation -> {
+            Pago pago = invocation.getArgument(0);
+            savedPayments.add(pago);
+            return pago;
+        });
+
+        for (String method : List.of("yape", "plin")) {
+            int appointmentId = method.equals("yape") ? 31 : 32;
+            Cita appointment = cita(appointmentId, 21, "Programada");
+            when(citaRepository.findByIdForUpdate(appointmentId)).thenReturn(Optional.of(appointment));
+            when(citaRepository.existsByIdCitaAndUsuarioId(appointmentId, 8)).thenReturn(true);
+            when(pagoRepository.findByIdCita(appointmentId)).thenReturn(Optional.empty());
+            org.springframework.mock.web.MockMultipartFile proof = new org.springframework.mock.web.MockMultipartFile(
+                    "comprobante", "transferencia.png", "image/png", output.toByteArray());
+
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .multipart("/api/pagos/registrar").file(proof)
+                            .param("idCita", String.valueOf(appointmentId))
+                            .param("modalidad", "online").param("metodo", method)
+                            .param("numeroOperacion", "OP-" + method)
+                            .param("monto", "0.01")
+                            .header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.idCita").value(appointmentId))
+                    .andExpect(jsonPath("$.metodo").value(method))
+                    .andExpect(jsonPath("$.monto").value(87.5))
+                    .andExpect(jsonPath("$.estado").value("Pendiente"))
+                    .andExpect(jsonPath("$.comprobanteRef").value(org.hamcrest.Matchers.matchesPattern("^[a-f0-9-]{36}\\.png$")));
+        }
+        when(pagoRepository.findByIdPagoAndUsuarioId(151, 8)).thenReturn(Optional.of(savedPayments.get(0)));
+        when(citaRepository.findById(31)).thenReturn(Optional.of(cita(31, 21, "Programada")));
+        when(pagoRepository.findByIdPagoAndUsuarioId(152, 8)).thenReturn(Optional.of(savedPayments.get(1)));
+        when(pagoRepository.findById(152)).thenReturn(Optional.of(savedPayments.get(1)));
+        mockMvc.perform(get("/api/pagos/151/comprobante")
+                        .header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                .andExpect(status().isOk()).andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers
+                        .content().contentType(MediaType.IMAGE_PNG));
+        mockMvc.perform(get("/api/pagos/151/comprobante")
+                        .header("Authorization", bearer(token(9, Rol.CLIENTE))))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/pagos/152/comprobante")
+                        .header("Authorization", bearer(token(6, Rol.ADMIN))))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/pagos/151/comprobante")).andExpect(status().isUnauthorized());
+
+        Mascota pet = mascota(21, 8);
+        Usuario owner = usuario(8, Rol.CLIENTE);
+        Veterinario vet = veterinarioParaReserva();
+        vet.setNombre("Valeria"); vet.setApellido("Torres");
+        when(mascotaRepository.findById(21)).thenReturn(Optional.of(pet));
+        when(usuarioRepository.findById(8)).thenReturn(Optional.of(owner));
+        when(veterinarioRepository.findById(1)).thenReturn(Optional.of(vet));
+        when(pagoRepository.findByIdPagoAndUsuarioId(151, 8)).thenReturn(Optional.of(savedPayments.get(0)));
+        mockMvc.perform(get("/api/pagos/151/pdf")
+                        .header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                .andExpect(status().isOk())
+                .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.content()
+                        .contentType(MediaType.APPLICATION_PDF));
+        mockMvc.perform(get("/api/pagos/151/pdf")
+                        .header("Authorization", bearer(token(9, Rol.CLIENTE))))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void reintentoIdenticoDePagoNoCreaUnSegundoRegistro() throws Exception {
+        Cita appointment = cita(34, 21, "Programada");
+        Pago existing = pago(153, 34, 87.50, "PENDIENTE_VERIFICACION");
+        existing.setMetodo("plin");
+        existing.setNumeroOperacion("OP-PLIN-34");
+        existing.setComprobanteRef("ef18b7e4-f012-4df9-95bc-f350243552b1.png");
+        when(citaRepository.findByIdForUpdate(34)).thenReturn(Optional.of(appointment));
+        when(citaRepository.existsByIdCitaAndUsuarioId(34, 8)).thenReturn(true);
+        when(pagoRepository.findByIdCita(34)).thenReturn(Optional.of(existing));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .multipart("/api/pagos/registrar")
+                        .param("idCita", "34").param("modalidad", "online")
+                        .param("metodo", "plin").param("numeroOperacion", "OP-PLIN-34")
+                        .header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.idPago").value(153));
+        verify(pagoRepository, never()).saveAndFlush(any(Pago.class));
+    }
+
+    @Test
+    void pagoNoPermiteTarjetaClienteNiAccesoAComprobanteDeOtroCliente() throws Exception {
+        Cita appointment = cita(33, 21, "Programada");
+        when(citaRepository.findByIdForUpdate(33)).thenReturn(Optional.of(appointment));
+        when(citaRepository.existsByIdCitaAndUsuarioId(33, 8)).thenReturn(true);
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                        .multipart("/api/pagos/registrar")
+                        .param("idCita", "33").param("modalidad", "online")
+                        .param("metodo", "tarjeta").param("numeroOperacion", "OP-33")
+                        .header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/pagos/151/comprobante")
+                        .header("Authorization", bearer(token(9, Rol.CLIENTE))))
+                .andExpect(status().isNotFound());
+        verify(pagoRepository, never()).saveAndFlush(any(Pago.class));
+    }
+
+    @Test
+    void soloAdminApruebaORechazaPagoYMotivoEsObligatorio() throws Exception {
+        Pago payment = pago(152, 31, 87.50, "PENDIENTE_VERIFICACION");
+        payment.setComprobanteRef("ef18b7e4-f012-4df9-95bc-f350243552b1.png");
+        when(pagoRepository.findByIdForUpdate(152)).thenReturn(Optional.of(payment));
+        when(pagoRepository.save(any(Pago.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+        mockMvc.perform(post("/api/pagos/152/verificacion")
+                        .header("Authorization", bearer(token(8, Rol.CLIENTE)))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"estado\":\"VERIFICADO\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/pagos/152/verificacion")
+                        .header("Authorization", bearer(token(6, Rol.ADMIN)))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"estado\":\"RECHAZADO\"}"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(post("/api/pagos/152/verificacion")
+                        .header("Authorization", bearer(token(6, Rol.ADMIN)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"estado\":\"RECHAZADO\",\"motivo\":\"Comprobante ilegible\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.estado").value("RECHAZADO"))
+                .andExpect(jsonPath("$.motivoRechazo").value("Comprobante ilegible"));
+    }
+
+    @Test
+    void tarjetaSinPasarelaNoPuedeMarcarseComoPagoVerificado() throws Exception {
+        Pago payment = pago(154, 31, 87.50, "Pendiente");
+        payment.setMetodo("tarjeta");
+        when(pagoRepository.findByIdForUpdate(154)).thenReturn(Optional.of(payment));
+
+        mockMvc.perform(post("/api/pagos/154/verificacion")
+                        .header("Authorization", bearer(token(6, Rol.ADMIN)))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"estado\":\"VERIFICADO\"}"))
+                .andExpect(status().isConflict());
+
+        org.junit.jupiter.api.Assertions.assertEquals("Pendiente", payment.getEstado());
+        verify(pagoRepository, never()).save(any(Pago.class));
+    }
+
+    @Test
     void catalogoEspecialidadesRetiradoNoExponeDatos() throws Exception {
         String url = "/api/catalogos/especialidades";
         mockMvc.perform(get(url)).andExpect(status().isUnauthorized());
@@ -194,6 +348,9 @@ class AuthorizationIntegrationTest {
 
     @MockitoBean
     private MascotaRepository mascotaRepository;
+
+    @MockitoBean
+    private RegistroClinicoRepository registroClinicoRepository;
 
     @MockitoBean
     private CitaRepository citaRepository;
@@ -463,6 +620,28 @@ class AuthorizationIntegrationTest {
     }
 
     @Test
+    void ingresosMensualesSoloSonAccesiblesParaAdmin() throws Exception {
+        int year = java.time.Year.now(java.time.ZoneId.of("America/Lima")).getValue();
+        when(pagoRepository.findAllByEstadoIgnoreCaseAndFechaVerificacionGreaterThanEqualAndFechaVerificacionLessThan(
+                org.mockito.ArgumentMatchers.eq("VERIFICADO"), any(), any())).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/pagos/ingresos-mensuales").param("anio", String.valueOf(year))
+                        .header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                .andExpect(status().isForbidden());
+        verify(pagoRepository, never()).findAllByEstadoIgnoreCaseAndFechaVerificacionGreaterThanEqualAndFechaVerificacionLessThan(
+                org.mockito.ArgumentMatchers.anyString(), any(), any());
+
+        mockMvc.perform(get("/api/pagos/ingresos-mensuales").param("anio", String.valueOf(year))
+                        .header("Authorization", bearer(token(6, Rol.ADMIN))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.anio").value(year))
+                .andExpect(jsonPath("$.meses.length()").value(12))
+                .andExpect(jsonPath("$.totalAnual").value(0.0));
+        verify(pagoRepository).findAllByEstadoIgnoreCaseAndFechaVerificacionGreaterThanEqualAndFechaVerificacionLessThan(
+                org.mockito.ArgumentMatchers.eq("VERIFICADO"), any(), any());
+    }
+
+    @Test
     void clienteFiltraCitasYPagosYNoPuedeCrearConRelacionesAjena() throws Exception {
         String token = token(8, Rol.CLIENTE);
         Cita cita = new Cita();
@@ -498,6 +677,7 @@ class AuthorizationIntegrationTest {
                 .andExpect(status().isNotFound());
 
         verify(citaRepository, never()).findAll();
+        verify(citaRepository).findAllByUsuarioId(8);
         verify(pagoRepository, never()).findAll();
         verify(citaRepository, never()).save(any(Cita.class));
         verify(pagoRepository, never()).save(any(Pago.class));
@@ -747,6 +927,20 @@ class AuthorizationIntegrationTest {
                 .andExpect(jsonPath("$.metodo").value("efectivo"));
         org.junit.jupiter.api.Assertions.assertEquals(80.0, propio.getMonto());
         org.junit.jupiter.api.Assertions.assertEquals("Pendiente", propio.getEstado());
+    }
+
+    @Test
+    void altaHeredadaAdminBloqueaLaCitaAntesDeComprobarDuplicados() throws Exception {
+        when(citaRepository.findByIdForUpdate(31)).thenReturn(Optional.of(cita(31, 21, "Programada")));
+        when(pagoRepository.findByIdCita(31)).thenReturn(Optional.of(pago(41, 31, 80.0, "Pendiente")));
+
+        mockMvc.perform(post("/api/pagos").header("Authorization", bearer(token(6, Rol.ADMIN)))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"idCita\":31,\"modalidad\":\"presencial\",\"metodo\":\"efectivo\",\"monto\":80,\"estado\":\"Pendiente\"}"))
+                .andExpect(status().isConflict());
+
+        verify(citaRepository).findByIdForUpdate(31);
+        verify(pagoRepository, never()).save(any(Pago.class));
     }
 
     @Test

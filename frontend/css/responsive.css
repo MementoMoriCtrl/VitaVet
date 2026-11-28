@@ -412,6 +412,10 @@
     flex-wrap: wrap;
   }
 
+  .booking-card-fields-row {
+    grid-template-columns: 1fr;
+  }
+
   .preventive-wellness {
     grid-template-columns: 1fr;
     align-items: start;

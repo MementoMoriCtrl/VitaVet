@@ -254,6 +254,10 @@ button.admin-topbar-account:focus-visible {
   display: none;
 }
 
+.admin-payment-proof-preview[hidden] {
+  display: none !important;
+}
+
 .admin-feedback-close {
   display: inline-grid;
   flex: 0 0 2.25rem;
@@ -490,6 +494,23 @@ button.admin-topbar-account:focus-visible {
   background: rgb(20 30 25 / 45%);
 }
 
+#clinicalHistoryDialog {
+  width: min(58rem, calc(100vw - 2rem));
+}
+
+#clinicalHistoryEntries > article + article {
+  margin-top: 1rem;
+}
+
+#clinicalHistoryEntries h3 {
+  margin: 0 0 0.75rem;
+  color: var(--color-primary);
+}
+
+#clinicalHistoryEntries p {
+  margin: 0.35rem 0;
+}
+
 .admin-user-form {
   display: grid;
   gap: 0.9rem;
@@ -659,5 +680,162 @@ button.admin-topbar-account:focus-visible {
 
   .admin-metric-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+.admin-revenue-overview,
+.admin-revenue-chart-card {
+  padding: clamp(1rem, 2.5vw, 1.65rem);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.admin-revenue-overview {
+  display: grid;
+  gap: 0.8rem;
+  margin-bottom: 1.25rem;
+  background: linear-gradient(135deg, var(--color-surface), var(--color-primary-light));
+}
+
+.admin-revenue-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.admin-revenue-controls h2 {
+  margin: 0;
+  color: var(--color-primary);
+  font-family: var(--font-heading);
+  font-size: 1.3rem;
+}
+
+.admin-revenue-controls label {
+  display: grid;
+  gap: 0.35rem;
+  color: var(--color-text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.admin-revenue-year {
+  min-width: 7rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.admin-revenue-total {
+  color: var(--color-primary);
+  font-size: clamp(2rem, 5vw, 2.8rem);
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.admin-revenue-chart-card {
+  min-width: 0;
+}
+
+.admin-revenue-chart {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: clamp(0.35rem, 1vw, 0.8rem);
+  min-width: 0;
+  padding-top: 0.5rem;
+}
+
+.admin-revenue-chart[hidden] {
+  display: none;
+}
+
+.admin-revenue-month {
+  display: grid;
+  min-width: 0;
+  grid-template-rows: 2.4rem minmax(8rem, 1fr) 1.8rem;
+  align-items: end;
+  gap: 0.35rem;
+  text-align: center;
+}
+
+.admin-revenue-month-value {
+  align-self: end;
+  color: var(--color-text-secondary);
+  font-size: clamp(0.57rem, 0.8vw, 0.72rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+.admin-revenue-month-plot {
+  display: flex;
+  height: 100%;
+  align-items: end;
+  justify-content: center;
+  border-bottom: 1px solid var(--color-border);
+  background: linear-gradient(to top, rgb(229 239 235 / 55%) 1px, transparent 1px);
+  background-size: 100% 25%;
+}
+
+.admin-revenue-month-bar {
+  width: min(68%, 2.5rem);
+  height: var(--bar-height, 0%);
+  min-height: var(--bar-min-height, 0);
+  border-radius: 0.55rem 0.55rem 0 0;
+  background: #3c9b83;
+  box-shadow: 0 3px 10px rgb(44 112 95 / 18%);
+  transition: height 0.25s ease;
+}
+
+.admin-revenue-month:nth-child(4n + 2) .admin-revenue-month-bar { background: #70b6a1; }
+.admin-revenue-month:nth-child(4n + 3) .admin-revenue-month-bar { background: #f1b663; }
+.admin-revenue-month:nth-child(4n) .admin-revenue-month-bar { background: #8b9fd0; }
+
+.admin-revenue-month-label {
+  align-self: center;
+  color: var(--color-text-muted);
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.admin-revenue-message {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 0.88rem;
+}
+
+.admin-revenue-message[hidden] {
+  display: none;
+}
+
+.admin-revenue-message.is-error {
+  color: var(--color-danger);
+}
+
+@media (max-width: 760px) {
+  .admin-revenue-chart {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    row-gap: 1.1rem;
+  }
+
+  .admin-revenue-month-value {
+    font-size: 0.62rem;
+  }
+}
+
+@media (max-width: 420px) {
+  .admin-revenue-controls {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .admin-revenue-year {
+    min-width: 100%;
   }
 }

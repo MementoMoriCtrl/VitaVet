@@ -1,279 +1,212 @@
 (() => {
   if (new URLSearchParams(window.location.search).get("seccion") !== "pagos") return;
-
-  const currentUser = window.VitaVetAuth?.getCurrentUser?.();
-  if (!currentUser || currentUser.rol !== "ADMIN") return;
+  const user = window.VitaVetAuth?.getCurrentUser?.();
   const token = window.VitaVetAuth?.getToken?.();
-  if (!token) return;
+  if (!user || user.rol !== "ADMIN" || !token) return;
 
   const tableBody = document.querySelector("#paymentsTableBody");
   const feedback = document.querySelector("#paymentsFeedback");
-  const dialog = document.querySelector("#paymentDialog");
-  const form = document.querySelector("#paymentForm");
-  const title = document.querySelector("#paymentDialogTitle");
+  const counter = document.querySelector("#countPagos");
   let payments = [];
   let appointments = [];
   let pets = [];
-  let appointmentById = new Map();
+  let customers = [];
+  let services = [];
+  let veterinarians = [];
   let petById = new Map();
-  let editingId = null;
+  let customerById = new Map();
+  let serviceById = new Map();
+  let veterinarianById = new Map();
+  let appointmentById = new Map();
 
   const showFeedback = (message, isError = false) => {
     feedback.textContent = message;
     feedback.hidden = false;
     feedback.classList.toggle("is-error", isError);
   };
-
-  const errorMessage = (status) => ({
-    403: "No tienes permisos para realizar esta acción.",
-    404: "El pago o la cita seleccionada no existe.",
-    409: "No se pudo completar la operación por un conflicto.",
-    400: "Los datos ingresados no son válidos.",
-    500: "Ocurrió un error del servidor. Inténtalo más tarde."
-  }[status] || "No se pudo completar la operación.");
-
   const request = async (resource, options = {}) => {
-    let response;
-    try {
-      response = await fetch(`http://localhost:8080/api/${resource}`, {
-        ...options,
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(options.body ? { "Content-Type": "application/json" } : {}),
-          ...options.headers
-        }
-      });
-    } catch {
-      throw new Error("No se pudo conectar con el servidor. Verifica que el backend esté activo.");
-    }
-    if (response.status === 401) {
-      window.VitaVetAuth.logout();
-      throw new Error("Sesión expirada. Inicia sesión nuevamente.");
-    }
+    const response = await fetch(`http://localhost:8080/api/${resource}`, {
+      ...options,
+      headers: { Authorization: `Bearer ${token}`, ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers }
+    });
+    if (response.status === 401) { window.VitaVetAuth.logout(); throw new Error("La sesión expiró."); }
     if (!response.ok) {
-      let message = errorMessage(response.status);
-      try {
-        const payload = await response.json();
-        const backendMessage = [payload.message, payload.detail, payload.error]
-          .find((value) => typeof value === "string"
-            && value.trim()
-            && value.length <= 240
-            && !/(?:\n\s*at\s|org\.springframework|java\.lang|Exception:)/i.test(value));
-        if (backendMessage) message = backendMessage;
-      } catch { /* Algunas respuestas no incluyen JSON. */ }
-      const error = new Error(message);
+      const error = new Error(response.status === 403 ? "No tienes permisos para realizar esta acción."
+        : response.status === 404 ? "El pago o recurso relacionado no existe."
+          : response.status === 409 ? "El pago ya fue procesado." : "No se pudo completar la operación.");
       error.status = response.status;
       throw error;
     }
     if (response.status === 204) return null;
-    const contentType = response.headers.get("content-type") || "";
-    return contentType.includes("application/json") ? response.json() : null;
+    return response.json();
   };
-
   const addCell = (row, value) => {
     const cell = document.createElement("td");
-    cell.textContent = value == null || value === "" ? "No disponible" : String(value);
+    cell.textContent = value === undefined || value === null || value === "" ? "—" : String(value);
     row.append(cell);
+    return cell;
   };
-
+  const displayState = (payment) => ({
+    VERIFICADO: "Verificado",
+    RECHAZADO: "Rechazado",
+    PENDIENTE: "Pendiente",
+    PENDIENTE_VERIFICACION: "Pendiente de verificación",
+    PAGADO: "Pagado",
+    CANCELADO: "Cancelado"
+  }[String(payment.estado || "").toUpperCase()] || payment.estado || "No disponible");
+  const pending = (payment) => ["PENDIENTE_VERIFICACION", "PENDIENTE"].includes(String(payment.estado || "").toUpperCase());
   const formatAmount = (value) => {
     const amount = Number(value);
     return Number.isFinite(amount) ? `S/ ${amount.toFixed(2)}` : "No disponible";
   };
+  const dateTime = (appointment) => appointment
+    ? `${appointment.fecha || "Sin fecha"} ${String(appointment.hora || "").slice(0, 5)}`.trim()
+    : "No disponible";
 
-  const methodsForModality = {
-    online: ["tarjeta", "yape_plin"],
-    presencial: ["efectivo"]
-  };
-
-  const methodLabels = {
-    tarjeta: "Tarjeta",
-    yape_plin: "Yape / Plin",
-    efectivo: "Efectivo"
-  };
-
-  const updateMethodOptions = (currentMethod = null) => {
-    const modality = form.elements.modalidad.value;
-    const validMethods = methodsForModality[modality] || [];
-    const options = validMethods.map((method) => new Option(methodLabels[method], method));
-    form.elements.metodo.replaceChildren(...options);
-    const selectedMethod = currentMethod === "yape" ? "yape_plin" : currentMethod;
-    if (selectedMethod && validMethods.includes(selectedMethod)) {
-      form.elements.metodo.value = selectedMethod;
-    } else {
-      form.elements.metodo.value = validMethods[0] || "";
-    }
-  };
-
-  const setAppointmentOptions = (selectedId = null) => {
-    const options = [new Option("Selecciona una cita", "")];
-    appointments.forEach((appointment) => {
-      const pet = petById.get(String(appointment.idMascota));
-      const petName = pet?.nombre || "No disponible";
-      const label = `Cita #${appointment.idCita} · ${petName}`;
-      options.push(new Option(label, String(appointment.idCita)));
+  const download = async (paymentId, kind, filename) => {
+    const response = await fetch(`http://localhost:8080/api/pagos/${encodeURIComponent(paymentId)}/${kind}`, {
+      headers: { Authorization: `Bearer ${token}` }, cache: "no-store"
     });
-    if (selectedId != null && !appointmentById.has(String(selectedId))) {
-      options.push(new Option(`Cita #${selectedId} · No disponible`, String(selectedId)));
-    }
-    form.elements.idCita.replaceChildren(...options);
-    form.elements.idCita.value = selectedId == null ? "" : String(selectedId);
+    if (!response.ok) throw new Error(response.status === 404 ? "No hay comprobante disponible." : "No se pudo descargar el archivo.");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = filename;
+    link.rel = "noopener";
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const verify = async (payment, state, reason = "") => {
+    try {
+      await request(`pagos/${encodeURIComponent(payment.idPago)}/verificacion`, {
+        method: "POST", body: JSON.stringify({ estado: state, motivo: reason })
+      });
+      showFeedback(state === "VERIFICADO" ? "Pago verificado correctamente." : "Pago rechazado correctamente.");
+      await loadData();
+    } catch (error) { showFeedback(error.message, true); }
   };
 
   const renderPayments = () => {
     if (!payments.length) {
-      tableBody.innerHTML = '<tr><td colspan="8" class="admin-table-message">No hay pagos registrados.</td></tr>';
+      tableBody.innerHTML = '<tr><td colspan="11" class="admin-table-message">No hay pagos registrados.</td></tr>';
       return;
     }
     const rows = payments.map((payment) => {
       const row = document.createElement("tr");
       const appointment = appointmentById.get(String(payment.idCita));
       const pet = appointment ? petById.get(String(appointment.idMascota)) : null;
-      [
-        payment.idPago,
-        appointment ? `Cita #${appointment.idCita}` : "No disponible",
-        pet?.nombre || "No disponible",
-        payment.modalidad,
-        payment.metodo,
-        formatAmount(payment.monto),
-        payment.estado
-      ].forEach((value) => addCell(row, value));
+      const customer = pet ? customerById.get(String(pet.idUsuario)) : null;
+      const service = appointment ? serviceById.get(String(appointment.idServicio)) : null;
+      const veterinarian = appointment ? veterinarianById.get(String(appointment.idVeterinario)) : null;
+      addCell(row, `VV-PAG-${String(payment.idPago).padStart(6, "0")}`);
+      addCell(row, customer ? `${customer.nombre} ${customer.apellido}` : "No disponible");
+      addCell(row, pet?.nombre);
+      addCell(row, `#${payment.idCita} · ${service?.nombre || "Servicio no disponible"} · ${dateTime(appointment)}`);
+      addCell(row, veterinarian ? `${veterinarian.nombre} ${veterinarian.apellido}` : "No disponible");
+      addCell(row, String(payment.metodo || "").toLocaleUpperCase("es"));
+      addCell(row, formatAmount(payment.monto));
+      addCell(row, payment.numeroOperacion);
+
+      const proofCell = addCell(row, "");
+      if (payment.comprobanteRef) {
+        const image = document.createElement("img");
+        image.className = "admin-payment-proof-preview";
+        image.alt = `Comprobante del pago ${payment.idPago}`;
+        image.hidden = true;
+        image.style.maxWidth = "180px";
+        image.style.maxHeight = "180px";
+        image.style.objectFit = "contain";
+        const proofButton = document.createElement("button");
+        proofButton.type = "button";
+        proofButton.className = "admin-user-action";
+        proofButton.textContent = "Ver comprobante";
+        proofButton.addEventListener("click", async () => {
+          if (!image.src || image.src === window.location.href) {
+            try {
+              const response = await fetch(`http://localhost:8080/api/pagos/${encodeURIComponent(payment.idPago)}/comprobante`, {
+                headers: { Authorization: `Bearer ${token}` }, cache: "no-store"
+              });
+              if (!response.ok) throw new Error("No se pudo cargar el comprobante.");
+              image.src = URL.createObjectURL(await response.blob());
+            } catch (error) { showFeedback(error.message, true); return; }
+          }
+          image.hidden = !image.hidden;
+          proofButton.textContent = image.hidden ? "Ver comprobante" : "Ocultar comprobante";
+        });
+        proofCell.append(proofButton, image);
+      } else proofCell.textContent = "Sin comprobante";
+
+      const cardRequest = String(payment.metodo || "").toLowerCase() === "tarjeta";
+      const paymentState = pending(payment) && cardRequest
+        ? "Solicitud pendiente: no hay pasarela de tarjeta"
+        : String(payment.estado || "").toUpperCase() === "PENDIENTE" && payment.comprobanteRef
+          ? "Pendiente de verificación" : displayState(payment);
+      addCell(row, payment.motivoRechazo
+        ? `${paymentState}: ${payment.motivoRechazo}` : paymentState);
       const actions = document.createElement("td");
-      actions.className = "admin-user-actions";
-      const editButton = document.createElement("button");
-      editButton.type = "button";
-      editButton.className = "admin-user-action";
-      editButton.textContent = "Editar";
-      editButton.addEventListener("click", () => editPayment(payment.idPago));
-      const deleteButton = document.createElement("button");
-      deleteButton.type = "button";
-      deleteButton.className = "admin-user-action is-danger";
-      deleteButton.textContent = "Eliminar";
-      deleteButton.addEventListener("click", () => deletePayment(payment));
-      actions.append(editButton, deleteButton);
+      const pdfButton = document.createElement("button");
+      pdfButton.type = "button";
+      pdfButton.className = "admin-user-action";
+      pdfButton.textContent = "PDF";
+      pdfButton.addEventListener("click", async () => {
+        try { await download(payment.idPago, "pdf", `vitavet-pago-${payment.idPago}.pdf`); }
+        catch (error) { showFeedback(error.message, true); }
+      });
+      actions.append(pdfButton);
+      if (pending(payment)) {
+        const reject = document.createElement("button");
+        reject.type = "button";
+        reject.className = "admin-user-action is-danger";
+        reject.textContent = "Rechazar";
+        reject.addEventListener("click", () => {
+          const reason = window.prompt("Indica el motivo del rechazo (máximo 500 caracteres):");
+          if (reason === null) return;
+          if (!reason.trim() || reason.trim().length > 500) {
+            showFeedback("El motivo es obligatorio y debe tener hasta 500 caracteres.", true);
+            return;
+          }
+          verify(payment, "RECHAZADO", reason.trim());
+        });
+        if (cardRequest) {
+          reject.title = "No se puede verificar un cobro con tarjeta sin una pasarela integrada.";
+          actions.append(reject);
+        } else {
+          const approve = document.createElement("button");
+          approve.type = "button";
+          approve.className = "admin-user-action";
+          approve.textContent = "Aprobar";
+          approve.addEventListener("click", () => verify(payment, "VERIFICADO"));
+          actions.append(approve, reject);
+        }
+      }
       row.append(actions);
       return row;
     });
     tableBody.replaceChildren(...rows);
   };
 
-  const loadData = async () => {
-    tableBody.innerHTML = '<tr><td colspan="8" class="admin-table-message">Cargando pagos...</td></tr>';
-    const [paymentsResult, appointmentsResult, petsResult] = await Promise.allSettled([
-      request("pagos"),
-      request("citas"),
-      request("mascotas")
-    ]);
-    if (paymentsResult.status !== "fulfilled" || !Array.isArray(paymentsResult.value)) {
-      const error = paymentsResult.status === "rejected"
-        ? paymentsResult.reason
-        : new Error("La respuesta de pagos no es válida.");
-      tableBody.innerHTML = '<tr><td colspan="8" class="admin-table-message">No se pudieron cargar los pagos.</td></tr>';
-      showFeedback(error.message, true);
-      return;
-    }
-    payments = paymentsResult.value;
-    appointments = appointmentsResult.status === "fulfilled" && Array.isArray(appointmentsResult.value)
-      ? appointmentsResult.value : [];
-    pets = petsResult.status === "fulfilled" && Array.isArray(petsResult.value) ? petsResult.value : [];
-    appointmentById = new Map(appointments.map((appointment) => [String(appointment.idCita), appointment]));
-    petById = new Map(pets.map((pet) => [String(pet.idMascota), pet]));
-    const counter = document.querySelector("#countPagos");
-    if (counter) counter.textContent = String(payments.length);
-    setAppointmentOptions();
-    renderPayments();
-    if (appointmentsResult.status === "rejected" || petsResult.status === "rejected") {
-      showFeedback("No se pudieron cargar todos los datos relacionados; algunas relaciones aparecen como No disponible.", true);
-    }
-  };
-
-  const stateOptions = (currentState = null) => {
-    const states = ["Pendiente", "Pagado", "Cancelado"];
-    if (currentState && !states.includes(currentState)) states.push(currentState);
-    const select = form.elements.estado;
-    select.replaceChildren(...states.map((state) => new Option(state, state)));
-    select.value = currentState && states.includes(currentState) ? currentState : "Pendiente";
-  };
-
-  const openForm = (payment = null) => {
-    editingId = payment?.idPago ?? null;
-    form.reset();
-    title.textContent = editingId ? "Editar pago" : "Nuevo pago";
-    setAppointmentOptions(payment?.idCita ?? null);
-    form.elements.modalidad.value = payment?.modalidad || "online";
-    updateMethodOptions(payment?.metodo || null);
-    form.elements.monto.value = payment?.monto ?? "";
-    stateOptions(payment?.estado ?? null);
-    dialog.showModal();
-  };
-
-  const editPayment = async (id) => {
+  async function loadData() {
+    tableBody.innerHTML = '<tr><td colspan="11" class="admin-table-message">Cargando pagos...</td></tr>';
     try {
-      const payment = await request(`pagos/${encodeURIComponent(id)}`);
-      openForm(payment);
+      [payments, appointments, pets, customers, services, veterinarians] = await Promise.all([
+        request("pagos"), request("citas"), request("mascotas"), request("usuarios"), request("servicios"), request("veterinarios")
+      ]);
+      if (![payments, appointments, pets, customers, services, veterinarians].every(Array.isArray)) {
+        throw new Error("El servidor devolvió una respuesta no válida.");
+      }
+      appointmentById = new Map(appointments.map((item) => [String(item.idCita), item]));
+      petById = new Map(pets.map((item) => [String(item.idMascota), item]));
+      customerById = new Map(customers.map((item) => [String(item.idUsuario), item]));
+      serviceById = new Map(services.map((item) => [String(item.idServicio), item]));
+      veterinarianById = new Map(veterinarians.map((item) => [String(item.idVeterinario), item]));
+      if (counter) counter.textContent = String(payments.length);
+      renderPayments();
     } catch (error) {
-      showFeedback(error.message, true);
+      tableBody.innerHTML = '<tr><td colspan="11" class="admin-table-message">No se pudieron cargar los pagos.</td></tr>';
+      showFeedback(error.message || "No se pudieron cargar los pagos.", true);
     }
-  };
-
-  const deletePayment = async (payment) => {
-    if (!window.confirm(`¿Deseas eliminar el pago de la cita #${payment.idCita}?`)) return;
-    try {
-      await request(`pagos/${encodeURIComponent(payment.idPago)}`, { method: "DELETE" });
-      showFeedback("Pago eliminado correctamente.");
-      await loadData();
-    } catch (error) {
-      if (error.status === 403) showFeedback("No tienes permisos para eliminar este pago.", true);
-      else if (error.status === 404) showFeedback("El pago no existe.", true);
-      else showFeedback(error.message, true);
-    }
-  };
-
-  document.querySelector("#newPaymentButton").addEventListener("click", () => {
-    if (!appointments.length) {
-      showFeedback("No hay citas disponibles para asociar a un pago.", true);
-      return;
-    }
-    openForm();
-  });
-  form.elements.modalidad.addEventListener("change", () => {
-    updateMethodOptions(form.elements.metodo.value);
-  });
-  document.querySelector("#cancelPaymentButton").addEventListener("click", () => dialog.close());
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const amount = form.elements.monto.valueAsNumber;
-    const appointmentId = Number(form.elements.idCita.value);
-    const modality = form.elements.modalidad.value;
-    const method = form.elements.metodo.value;
-    if (!methodsForModality[modality]?.includes(method)) {
-      showFeedback("El método de pago seleccionado no corresponde a la modalidad elegida.", true);
-      return;
-    }
-    if (!Number.isFinite(amount) || amount < 0 || !Number.isFinite(appointmentId) || appointmentId <= 0) {
-      showFeedback("Completa los campos obligatorios con valores válidos.", true);
-      return;
-    }
-    const payload = {
-      idCita: appointmentId,
-      modalidad: modality,
-      metodo: method,
-      monto: amount,
-      estado: form.elements.estado.value
-    };
-    const isEditing = Boolean(editingId);
-    try {
-      await request(isEditing ? `pagos/${encodeURIComponent(editingId)}` : "pagos", {
-        method: isEditing ? "PUT" : "POST",
-        body: JSON.stringify(payload)
-      });
-      dialog.close();
-      showFeedback(isEditing ? "Pago actualizado correctamente." : "Pago registrado correctamente.");
-      await loadData();
-    } catch (error) {
-      showFeedback(error.message, true);
-    }
-  });
-
+  }
   loadData();
 })();

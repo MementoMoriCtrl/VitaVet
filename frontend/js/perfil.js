@@ -1,5 +1,13 @@
 /* Presenta los perfiles de mascota demo y los datos reales del backend. */
 (() => {
+  const formatProfilePetAge = (years, months = 0) => {
+    const yearCount = Number(years);
+    const monthCount = Number(months || 0);
+    const parts = [];
+    if (Number.isFinite(yearCount) && (yearCount > 0 || monthCount === 0)) parts.push(`${yearCount} ${yearCount === 1 ? "año" : "años"}`);
+    if (Number.isFinite(monthCount) && monthCount > 0) parts.push(`${monthCount} ${monthCount === 1 ? "mes" : "meses"}`);
+    return parts.join(" y ");
+  };
   const userProfileLayout = document.querySelector(".profile-layout");
   if (userProfileLayout) {
     const currentUser = window.VitaVetAuth?.getCurrentUser?.();
@@ -372,7 +380,7 @@
       return;
     }
 
-    const age = `${pet.edad} años`;
+    const age = formatProfilePetAge(pet.edad, pet.edadMeses);
     if (title) title.textContent = `Perfil de ${pet.nombre}`;
     if (name) name.textContent = pet.nombre;
     if (summary) summary.textContent = `${pet.tipo} · ${pet.raza} · ${age}`;

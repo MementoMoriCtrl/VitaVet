@@ -70,13 +70,26 @@
       .format(new Date(2000, 0, 1, Number(match[1]), Number(match[2])));
   };
 
-  const petDescription = (pet) => [pet?.tipo, pet?.raza, pet?.edad != null ? `${pet.edad} años` : ""]
+  const petAgeLabel = (years, months) => {
+    const yearCount = Number(years);
+    const monthCount = Number(months || 0);
+    const parts = [];
+    if (Number.isFinite(yearCount) && (yearCount > 0 || monthCount === 0)) {
+      parts.push(`${yearCount} ${yearCount === 1 ? "año" : "años"}`);
+    }
+    if (Number.isFinite(monthCount) && monthCount > 0) {
+      parts.push(`${monthCount} ${monthCount === 1 ? "mes" : "meses"}`);
+    }
+    return parts.join(" y ");
+  };
+  const petDescription = (pet) => [pet?.tipo, pet?.raza, pet?.edad != null ? petAgeLabel(pet.edad, pet.edadMeses) : ""]
     .filter((part) => typeof part === "string" && part.trim()).join(" · ") || "Mascota";
-  const petImage = (pet) => {
-    const name = String(pet?.nombre || "").toLocaleLowerCase("es");
-    if (name === "oliver") return "milo.jpg";
-    if (name === "snow") return "nala.jpg";
-    return "milo.jpg";
+  const petFallbackImage = (pet) => {
+    const type = String(pet?.tipo || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("es");
+    const icons = { perro: "🐕", gato: "🐈", ave: "🦜", conejo: "🐇", cobaya: "🐹", hamster: "🐹", huron: "🦦", pez: "🐠", tortuga: "🐢" };
+    const icon = icons[type] || "🐾";
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="320" viewBox="0 0 320 320"><rect width="320" height="320" rx="28" fill="#eef4f1"/><text x="160" y="195" text-anchor="middle" font-size="112">${icon}</text></svg>`;
+    return `data:image/svg+xml;charset=UTF-8,${encodeURIComponent(svg)}`;
   };
   const nameById = (catalog, id, key) => catalog.find((item) => Number(item[key]) === Number(id));
   const formatPrice = (price) => {
@@ -106,6 +119,7 @@
     const errorState = document.querySelector("#appointmentsErrorState");
     if (!grid) return;
     const template = grid.querySelector(".appointment-list-card");
+    grid.querySelectorAll(".appointment-list-pet-image").forEach((image) => window.VitaVetPetPhotos?.releaseImage(image));
     grid.replaceChildren();
     if (errorState) errorState.hidden = true;
     if (!appointments.length) {
@@ -125,8 +139,13 @@
       const petName = pet?.nombre || "No disponible";
       const description = pet ? petDescription(pet) : "No disponible";
       image.hidden = !pet;
-      image.src = `../assets/images/mascotas/${petImage(pet)}`;
       image.alt = pet ? `${petName}, ${description}` : "Mascota no disponible";
+      if (pet) {
+        image.src = petFallbackImage(pet);
+        window.VitaVetPetPhotos?.setImage(image, pet.fotoUrl, petFallbackImage(pet), image.alt, pet.idMascota);
+      } else {
+        image.src = petFallbackImage(null);
+      }
       card.querySelector(".appointment-list-pet-name").textContent = petName;
       card.querySelector(".appointment-list-pet-details").textContent = description;
       const vetName = vet ? [
@@ -136,10 +155,12 @@
       const values = card.querySelectorAll(".appointment-list-detail-value");
       [service?.nombre || "No disponible", vetName || "No disponible", dateLabel(appointment.fecha), timeLabel(appointment.hora), formatPrice(service?.precio)]
         .forEach((value, index) => { if (values[index]) values[index].textContent = value; });
-      const badge = card.querySelector(".confirmed, .scheduled");
+      const badge = card.querySelector(".confirmed, .scheduled, .cancelled");
       if (badge) {
         badge.textContent = appointment.estado || "No disponible";
-        badge.className = ["Programada", "Confirmada"].includes(appointment.estado) ? "scheduled" : "confirmed";
+        const status = String(appointment.estado || "").trim().toLocaleUpperCase("es");
+        badge.className = status === "CANCELADA" ? "cancelled"
+          : ["PROGRAMADA", "CONFIRMADA"].includes(status) ? "scheduled" : "confirmed";
       }
       const detailsLink = card.querySelector('a[href="detalle-cita.html"]');
       if (detailsLink) detailsLink.href = `detalle-cita.html?id=${encodeURIComponent(appointment.idCita)}`;
@@ -194,9 +215,10 @@
         const vet = nameById(Array.isArray(vets) ? vets : [], appointment.idVeterinario, "idVeterinario");
         return {
           idCita: appointment.idCita,
+          idMascota: appointment.idMascota,
           petName: pet?.nombre || "No disponible",
           petDescription: pet ? petDescription(pet) : "Mascota",
-          petImage: petImage(pet),
+          petImage: petFallbackImage(pet),
           petPhotoUrl: pet?.fotoUrl || "",
           service: service?.nombre || "No disponible",
           veterinarian: vet ? [vet.nombre, vet.apellido].filter(Boolean).join(" ") || "No disponible" : "No disponible",
@@ -231,8 +253,9 @@
     if (patient) patient.textContent = upcoming.petName || upcoming.pet || "No disponible";
     if (patientType) patientType.textContent = upcoming.petDescription || "Mascota";
     if (image) {
+      image.src = upcoming.petImage;
       window.VitaVetPetPhotos?.setImage(image, upcoming.petPhotoUrl,
-        `../assets/images/mascotas/${upcoming.petImage || "milo.jpg"}`, patient?.textContent || "Mascota");
+        upcoming.petImage, patient?.textContent || "Mascota", upcoming.idMascota);
     }
     const badge = card.querySelector(".appointment-topline .confirmed");
     if (badge) badge.textContent = upcoming.status || "Programada";
@@ -242,7 +265,12 @@
       const value = row.querySelector(".appointment-detail-value");
       if (value && values[label]) value.textContent = values[label];
     });
-    if (message) message.textContent = `Tu próxima visita está lista. Precio: ${upcoming.price || "No disponible"}.`;
+    if (message) {
+      const priceSuffix = upcoming.price && upcoming.price !== "No disponible"
+        ? ` Precio: ${upcoming.price}.`
+        : "";
+      message.textContent = `Tu próxima visita está lista.${priceSuffix}`;
+    }
     if (detailsLink) detailsLink.href = `detalle-cita.html?id=${encodeURIComponent(upcoming.idCita || upcoming.id || "")}`;
     card.hidden = false;
     card.style.display = "";
@@ -295,15 +323,20 @@
   };
 
   const paymentModalityLabel = (value) => ({
-    online: "Pagar ahora",
-    presencial: "Pagar en la clínica"
+    online: "Pago en línea",
+    presencial: "Pago presencial"
   }[String(value || "").toLocaleLowerCase("es")] || (value ? String(value) : "No disponible"));
 
   const paymentMethodLabel = (value) => ({
+    yape: "Yape",
+    plin: "Plin",
     tarjeta: "Tarjeta",
-    yape: "Yape / Plin",
     efectivo: "Efectivo"
   }[String(value || "").toLocaleLowerCase("es")] || (value ? String(value) : "No disponible"));
+  const isPendingClinicPayment = (payment) => String(payment?.modalidad || "").toLocaleLowerCase("es") === "presencial"
+    && String(payment?.estado || "").toLocaleUpperCase("es").startsWith("PENDIENTE");
+  const paymentPdfLabel = (payment) => isPendingClinicPayment(payment)
+    ? "Descargar constancia de reserva" : "Descargar constancia de pago";
 
   const renderPaymentDetails = (payment, loadError = null) => {
     const layout = document.querySelector("#appointmentDetailLayout");
@@ -341,7 +374,21 @@
     }
 
     detailPayment = payment;
-    setInfoRow("Estado del pago", payment.estado || "No disponible");
+    const normalizedPaymentState = String(payment.estado || "").trim().toUpperCase();
+    const paymentStateLabel = String(payment.metodo || "").toLowerCase() === "tarjeta"
+      && ["PENDIENTE", "PENDIENTE_VERIFICACION"].includes(normalizedPaymentState)
+      ? "Solicitud con tarjeta pendiente: no hay pasarela integrada"
+      : String(payment.modalidad || "").toLowerCase() === "online" && payment.comprobanteRef
+        && normalizedPaymentState === "PENDIENTE" ? "Pendiente de verificación"
+        : ({
+        PENDIENTE: "Pendiente",
+        PENDIENTE_VERIFICACION: "Pendiente de verificación",
+        VERIFICADO: "Verificado",
+        PAGADO: "Pagado",
+        RECHAZADO: "Rechazado"
+        }[normalizedPaymentState] || payment.estado || "No disponible");
+    setInfoRow("Estado del pago", paymentStateLabel);
+    if (payment.motivoRechazo) setInfoRow("Motivo de rechazo", payment.motivoRechazo);
     setInfoRow("Modalidad de pago", paymentModalityLabel(payment.modalidad));
     setInfoRow("Método de pago", paymentMethodLabel(payment.metodo));
     setInfoRow("ID de pago", String(payment.idPago ?? "No disponible"));
@@ -351,6 +398,60 @@
     if (priceValue) priceValue.textContent = formatPrice(payment.monto);
 
     if (currentUser?.rol !== "CLIENTE") return;
+    document.querySelector("#downloadPaymentPdfButton")?.remove();
+    const pdfButton = document.createElement("button");
+    pdfButton.type = "button";
+    pdfButton.id = "downloadPaymentPdfButton";
+    pdfButton.className = "btn btn-secondary";
+    pdfButton.textContent = paymentPdfLabel(payment);
+    pdfButton.addEventListener("click", async () => {
+      try {
+        const response = await fetch(`${API}/pagos/${encodeURIComponent(payment.idPago)}/pdf`, {
+          headers: authHeaders(), cache: "no-store"
+        });
+        if (!response.ok) throw new Error(response.status === 404
+          ? "No se encontró el pago para generar el PDF."
+          : "No se pudo generar el comprobante PDF.");
+        const blob = await response.blob();
+        if (!blob.size || !blob.type.includes("application/pdf")) throw new Error("El servidor devolvió un documento no válido.");
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = isPendingClinicPayment(payment)
+          ? `vitavet-reserva-${payment.idCita}.pdf` : `vitavet-pago-${payment.idPago}.pdf`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (error) { setPaymentMessage(error.message, true); }
+    });
+    actions.append(pdfButton);
+    if (payment.comprobanteRef) {
+      const proofImage = document.createElement("img");
+      proofImage.alt = `Comprobante del pago ${payment.idPago}`;
+      proofImage.hidden = true;
+      proofImage.style.maxWidth = "220px";
+      proofImage.style.maxHeight = "220px";
+      const proofButton = document.createElement("button");
+      proofButton.type = "button";
+      proofButton.className = "btn btn-secondary";
+      proofButton.textContent = "Ver comprobante";
+      proofButton.addEventListener("click", async () => {
+        if (!proofImage.dataset.loaded) {
+          try {
+            const response = await fetch(`${API}/pagos/${encodeURIComponent(payment.idPago)}/comprobante`, {
+              headers: authHeaders(), cache: "no-store"
+            });
+            if (!response.ok) throw new Error("No se pudo cargar el comprobante.");
+            proofImage.src = URL.createObjectURL(await response.blob());
+            proofImage.dataset.loaded = "true";
+          } catch (error) { setPaymentMessage(error.message, true); return; }
+        }
+        proofImage.hidden = !proofImage.hidden;
+        proofButton.textContent = proofImage.hidden ? "Ver comprobante" : "Ocultar comprobante";
+      });
+      actions.append(proofButton, proofImage);
+      return;
+    }
+    if (String(payment.metodo || "").toLocaleLowerCase("es") === "tarjeta") return;
     const makeSelect = (label, entries, selected) => {
       const select = document.createElement("select");
       select.className = "form-control";
@@ -374,7 +475,7 @@
       ["online", "Pagar ahora"], ["presencial", "Pagar en la clínica"]
     ], String(payment.modalidad || ""));
     const methodSelect = makeSelect("Método de pago", [
-      ["tarjeta", "Tarjeta"], ["yape", "Yape / Plin"], ["efectivo", "Efectivo"]
+      ["yape", "Yape"], ["plin", "Plin"], ["tarjeta", "Tarjeta"], ["efectivo", "Efectivo"]
     ], String(payment.metodo || ""));
     setInfoRow("Modalidad de pago", "", modalitySelect);
     setInfoRow("Método de pago", "", methodSelect);
@@ -596,8 +697,13 @@
       const description = pet ? petDescription(pet) : "No disponible";
       const image = layout.querySelector(".appointment-detail-pet-image");
       image.hidden = !pet;
-      image.src = `../assets/images/mascotas/${petImage(pet)}`;
       image.alt = pet ? `${petName}, ${description}` : "Mascota no disponible";
+      if (pet) {
+        image.src = petFallbackImage(pet);
+        window.VitaVetPetPhotos?.setImage(image, pet.fotoUrl, petFallbackImage(pet), image.alt, pet.idMascota);
+      } else {
+        image.src = petFallbackImage(null);
+      }
       layout.querySelector(".appointment-detail-pet-name").textContent = petName;
       layout.querySelector(".appointment-detail-pet-description").textContent = description;
       const values = {

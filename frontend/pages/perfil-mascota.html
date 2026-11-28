@@ -26,6 +26,7 @@
           <a class="nav-link" href="dashboard.html">Inicio</a>
           <a class="nav-link" href="mascotas.html">Mis mascotas</a>
           <a class="nav-link" href="citas.html">Mis citas</a>
+          <a class="nav-link" href="pagos.html">Mis pagos</a>
         </div>
         <div class="header-actions dashboard-header-actions">
           <a class="btn btn-primary" href="registro-cita.html">Registrar una cita</a>
@@ -43,6 +44,8 @@
         <header class="pet-detail-intro page-header">
           <h1 class="page-title">Perfil de Oliver</h1>
           <p class="page-subtitle">Información y seguimiento de tu mascota.</p>
+          <button id="downloadClinicalHistory" class="btn btn-secondary" type="button" hidden>Descargar historial clínico PDF</button>
+          <p id="clinicalHistoryMessage" class="booking-clinic-message" role="status" aria-live="polite" hidden></p>
         </header>
 
         <!-- Datos generales de la mascota y su próxima cita. -->
@@ -118,5 +121,6 @@
     </footer>
     <script src="../js/mascota-fotos.js" defer></script>
     <script src="../js/perfil.js" defer></script>
+    <script src="../js/historial-clinico.js" defer></script>
   </body>
 </html>

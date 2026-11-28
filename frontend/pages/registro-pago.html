@@ -1,6 +1,142 @@
-<!--
-	Quinta etapa del registro de cita.
-	Permite seleccionar el método de pago y revisar el importe.
--->
 <!DOCTYPE html>
-<html lang="es"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Pago | VitaVet</title><link rel="preconnect" href="https://fonts.googleapis.com" /><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin /><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" /><link rel="stylesheet" href="../css/variables.css" /><link rel="stylesheet" href="../css/base.css" /><link rel="stylesheet" href="../css/components.css" /><link rel="stylesheet" href="../css/responsive.css" /><script src="../js/auth.js"></script></head><body class="booking-page"><header class="site-header"><nav class="navbar booking-header container-vet" aria-label="Navegación del registro de cita"><a class="booking-back" href="registro-fecha-hora.html">← Atrás</a><a class="navbar-brand" href="dashboard.html">VitaVet</a><span class="user-menu booking-user" aria-label="Usuario Sofía Perez"><svg class="booking-user-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.42 0-8 2.24-8 5v2h16v-2c0-2.76-3.58-5-8-5Z" /></svg><span>Sofía Perez</span></span></nav></header><main class="booking-main"><div class="page-container booking-content"><header class="booking-intro page-header"><h1 class="page-title">¿Cómo deseas realizar el pago?</h1><p class="page-subtitle">Selecciona el método que prefieras para confirmar tu cita.</p></header><nav class="booking-progress" aria-label="Progreso del registro"><span class="booking-step is-complete"><span class="booking-step-marker">✓</span><span class="booking-step-label">Mascota</span></span><span class="booking-step is-complete"><span class="booking-step-marker">✓</span><span class="booking-step-label">Servicio</span></span><span class="booking-step is-complete"><span class="booking-step-marker">✓</span><span class="booking-step-label">Veterinario</span></span><span class="booking-step is-complete"><span class="booking-step-marker">✓</span><span class="booking-step-label">Fecha y hora</span></span><span class="booking-step is-current"><span class="booking-step-marker">05</span><span class="booking-step-label">Pago</span></span><span class="booking-step"><span class="booking-step-marker">06</span><span class="booking-step-label">Confirmación</span></span></nav><div class="booking-layout"><section><!-- Modalidad elegida para realizar el pago. --><div class="booking-option-grid"><label class="booking-option is-selected"><input type="radio" name="paymentType" value="now" checked /><span class="booking-option-title">Pagar ahora </span><span class="booking-option-description">Registra el método de pago que prefieras; este paso no procesa un cobro real.</span></label><label class="booking-option"><input type="radio" name="paymentType" value="clinic" /><span class="booking-option-title">Pagar en la clínica </span><span class="booking-option-description">Puedes realizar el pago presencialmente el día de tu cita.</span></label></div><div class="booking-subsection" id="onlinePaymentSection"><h2 class="section-title booking-section-title">Detalles de pago</h2><!-- Metodos de pago disponibles en la demostracion. --><div class="booking-payment-methods" role="group" aria-label="Método de pago en línea"><button class="btn btn-outline booking-payment-method" type="button" data-payment-method="card" aria-pressed="true">Tarjeta</button><button class="btn btn-secondary booking-payment-method" type="button" data-payment-method="yape" aria-pressed="false">Yape / Plin</button></div><!-- Los campos siguientes son demostrativos y no realizan cobros. --><p class="booking-payment-demo-note">Demo: no se realizará ningún cobro real.</p><div class="booking-payment-fields" id="cardPaymentFields"><div class="form-group"><label class="form-label" for="card-number">Número de tarjeta</label><input class="form-control" id="card-number" type="text" inputmode="numeric" autocomplete="off" aria-describedby="card-number-error" placeholder="0000 0000 0000 0000" /><span class="payment-field-error" id="card-number-error" role="alert" hidden></span></div><div class="form-group"><label class="form-label" for="card-holder">Titular de la tarjeta</label><input class="form-control" id="card-holder" type="text" autocomplete="off" aria-describedby="card-holder-error" placeholder="Nombre del titular" /><span class="payment-field-error" id="card-holder-error" role="alert" hidden></span></div><div class="form-group"><label class="form-label" for="card-expiry">Vencimiento (MM/AA)</label><input class="form-control" id="card-expiry" type="text" inputmode="numeric" autocomplete="off" aria-describedby="card-expiry-error" placeholder="MM/AA" /><span class="payment-field-error" id="card-expiry-error" role="alert" hidden></span></div><div class="form-group"><label class="form-label" for="card-cvv">CVV</label><input class="form-control" id="card-cvv" type="password" inputmode="numeric" autocomplete="off" aria-describedby="card-cvv-error" placeholder="CVV" /><span class="payment-field-error" id="card-cvv-error" role="alert" hidden></span></div></div><div class="booking-payment-fields" id="yapePaymentFields" hidden><div class="form-group"><label class="form-label" for="yape-phone">Número de celular</label><input class="form-control" id="yape-phone" type="tel" inputmode="numeric" autocomplete="off" aria-describedby="yape-phone-error" placeholder="999 999 999" /><span class="payment-field-error" id="yape-phone-error" role="alert" hidden></span></div></div></div><div class="booking-subsection booking-clinic-message" id="clinicPaymentMessage" role="status" hidden>El pago se realizará presencialmente el día de tu cita.</div><p class="booking-clinic-message" id="bookingCreateMessage" role="status" aria-live="polite" hidden></p><div class="booking-actions"><a class="btn btn-secondary" href="registro-fecha-hora.html">← Atrás</a><a id="confirmBookingButton" class="btn btn-primary" href="registro-confirmacion.html">Confirmar y pagar</a></div></section><!-- Resumen de las selecciones actuales de la reserva. --><aside class="booking-summary" aria-label="Resumen de la cita"><h2 class="booking-summary-title">Resumen de la cita</h2><div class="booking-summary-pet"><img class="booking-summary-image" src="../assets/images/mascotas/milo.jpg" alt="Oliver, perro Golden Retriever" /><div><span class="booking-summary-pet-name">Oliver</span><span class="booking-summary-pet-details">Consulta general</span></div></div><div class="booking-summary-list"><div class="booking-summary-row"><span class="booking-summary-label">Servicio</span><span class="booking-summary-value">Pendiente de selección</span></div><div class="booking-summary-row"><span class="booking-summary-label">Veterinario</span><span class="booking-summary-value">Dra. Valeria Torres</span></div><div class="booking-summary-row"><span class="booking-summary-label">Fecha y hora</span><span class="booking-summary-value">03 septiembre 2026, 05:00 PM</span></div></div><div class="booking-summary-total"><span>Total a pagar</span><span>—</span></div></aside></div></div></main><footer class="site-footer dashboard-footer"><div class="footer-content container-vet"><span class="footer-brand">VitaVet</span><nav class="footer-links" aria-label="Enlaces legales y de soporte"><a class="footer-link" href="#privacy">Privacidad</a><a class="footer-link" href="#terms">Términos</a><a class="footer-link" href="#support">Soporte</a></nav></div><p class="footer-copyright">© 2026 VitaVet Clínica Veterinaria &amp; Bienestar Animal. Todos los derechos reservados.</p></footer><script src="../js/mascota-fotos.js" defer></script><script src="../js/booking-state.js" defer></script></body></html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Pago | VitaVet</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="../css/variables.css" />
+    <link rel="stylesheet" href="../css/base.css" />
+    <link rel="stylesheet" href="../css/components.css" />
+    <link rel="stylesheet" href="../css/responsive.css" />
+    <script src="../js/auth.js"></script>
+  </head>
+  <body class="booking-page">
+    <header class="site-header">
+      <nav class="navbar booking-header container-vet" aria-label="Navegación del registro de cita">
+        <a class="booking-back" href="registro-fecha-hora.html">← Atrás</a>
+        <a class="navbar-brand" href="dashboard.html">VitaVet</a>
+        <span class="user-menu booking-user" aria-label="Usuario">
+          <svg class="booking-user-icon" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.42 0-8 2.24-8 5v2h16v-2c0-2.76-3.58-5-8-5Z" /></svg>
+          <span>Mi cuenta</span>
+        </span>
+      </nav>
+    </header>
+
+    <main class="booking-main">
+      <div class="page-container booking-content">
+        <header class="booking-intro page-header">
+          <h1 class="page-title">¿Cómo deseas realizar el pago?</h1>
+          <p class="page-subtitle">Elige un método de pago. El estado se actualizará cuando el equipo de VitaVet verifique la operación.</p>
+        </header>
+        <nav class="booking-progress" aria-label="Progreso del registro">
+          <span class="booking-step is-complete"><span class="booking-step-marker">✓</span><span class="booking-step-label">Mascota</span></span>
+          <span class="booking-step is-complete"><span class="booking-step-marker">✓</span><span class="booking-step-label">Servicio</span></span>
+          <span class="booking-step is-complete"><span class="booking-step-marker">✓</span><span class="booking-step-label">Veterinario</span></span>
+          <span class="booking-step is-complete"><span class="booking-step-marker">✓</span><span class="booking-step-label">Fecha y hora</span></span>
+          <span class="booking-step is-current"><span class="booking-step-marker">05</span><span class="booking-step-label">Pago</span></span>
+          <span class="booking-step"><span class="booking-step-marker">06</span><span class="booking-step-label">Confirmación</span></span>
+        </nav>
+
+        <div class="booking-layout">
+          <section>
+            <div class="booking-option-grid">
+              <label class="booking-option is-selected"><input type="radio" name="paymentType" value="now" checked /><span class="booking-option-title">Pago por Yape, Plin o tarjeta</span><span class="booking-option-description">Yape y Plin requieren número de operación y comprobante. Tarjeta queda como solicitud pendiente mientras no haya pasarela.</span></label>
+              <label class="booking-option"><input type="radio" name="paymentType" value="clinic" /><span class="booking-option-title">Pago presencial en la clínica</span><span class="booking-option-description">Puedes realizar el pago presencialmente el día de tu cita.</span></label>
+            </div>
+
+            <div class="booking-subsection" id="onlinePaymentSection">
+              <h2 class="section-title booking-section-title">Método de pago</h2>
+              <p>Importe a pagar: <strong id="paymentAmount">—</strong></p>
+              <p>Referencia de operación: <strong id="paymentReference">—</strong></p>
+              <div class="booking-payment-methods" role="group" aria-label="Método de pago">
+                <button class="btn btn-outline booking-payment-method" type="button" data-payment-method="yape" aria-pressed="true">Yape</button>
+                <button class="btn btn-secondary booking-payment-method" type="button" data-payment-method="plin" aria-pressed="false">Plin</button>
+                <button class="btn btn-secondary booking-payment-method" type="button" data-payment-method="tarjeta" aria-pressed="false">Tarjeta</button>
+              </div>
+              <p id="paymentInstructions">Escanea el código QR de Yape.</p>
+              <figure class="booking-payment-qr" id="paymentQrFigure">
+                <img id="paymentQrImage" alt="Código QR de Yape" hidden />
+                <canvas id="paymentQrCanvas" width="320" height="320" role="img" aria-label="Código informativo de Yape"></canvas>
+                <figcaption id="paymentQrCaption">Código informativo de Yape.</figcaption>
+              </figure>
+              <div id="transferPaymentFields">
+                <p>Realiza la transferencia desde la aplicación correspondiente. Luego indica el número de operación y adjunta el comprobante para su verificación.</p>
+                <div class="form-group">
+                  <label class="form-label" for="paymentOperation">Número de operación</label>
+                  <input class="form-control" id="paymentOperation" type="text" maxlength="80" autocomplete="off" aria-describedby="paymentOperationError" required />
+                  <span class="payment-field-error" id="paymentOperationError" role="alert" hidden></span>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="paymentProof">Adjuntar comprobante</label>
+                  <input class="form-control" id="paymentProof" type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" aria-describedby="paymentProofHelp paymentProofError" required />
+                  <small id="paymentProofHelp">JPG, JPEG, PNG o WEBP. Máximo 5 MB. Los archivos WEBP se convierten a PNG antes de enviarse.</small>
+                  <img id="paymentProofPreview" alt="Vista previa del comprobante" hidden style="width: min(100%, 240px); margin-top: 12px; border-radius: 12px;" />
+                  <span class="payment-field-error" id="paymentProofError" role="alert" hidden></span>
+                </div>
+              </div>
+              <fieldset id="cardPaymentFields" class="booking-card-fields" hidden>
+                <legend>Datos para validar la solicitud con tarjeta</legend>
+                <p>VitaVet no tiene una pasarela integrada. Estos datos solo se validan en esta página y no se envían ni se guardan; no se realizará ningún cobro.</p>
+                <div class="form-group">
+                  <label class="form-label" for="cardNumber">Número de tarjeta</label>
+                  <input class="form-control" id="cardNumber" type="text" inputmode="numeric" autocomplete="off" maxlength="23" aria-describedby="cardNumber-error" />
+                  <span class="payment-field-error" id="cardNumber-error" role="alert" hidden></span>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="cardHolder">Nombre del titular</label>
+                  <input class="form-control" id="cardHolder" type="text" autocomplete="off" maxlength="80" aria-describedby="cardHolder-error" />
+                  <span class="payment-field-error" id="cardHolder-error" role="alert" hidden></span>
+                </div>
+                <div class="booking-card-fields-row">
+                  <div class="form-group">
+                    <label class="form-label" for="cardExpiry">Fecha de vencimiento (MM/AA)</label>
+                    <input class="form-control" id="cardExpiry" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="MM/AA" aria-describedby="cardExpiry-error" />
+                    <span class="payment-field-error" id="cardExpiry-error" role="alert" hidden></span>
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="cardCvv">CVV</label>
+                    <input class="form-control" id="cardCvv" type="password" inputmode="numeric" autocomplete="off" maxlength="4" aria-describedby="cardCvv-error" />
+                    <span class="payment-field-error" id="cardCvv-error" role="alert" hidden></span>
+                  </div>
+                </div>
+              </fieldset>
+              </div>
+            </div>
+            <div class="booking-subsection booking-clinic-message" id="clinicPaymentMessage" role="status" hidden>El pago se realizará presencialmente el día de tu cita y quedará pendiente de registro.</div>
+            <p class="booking-clinic-message" id="bookingCreateMessage" role="status" aria-live="polite" hidden></p>
+            <div class="booking-actions">
+              <a class="btn btn-secondary" href="registro-fecha-hora.html">← Atrás</a>
+              <a id="confirmBookingButton" class="btn btn-primary" href="registro-confirmacion.html">Registrar cita y pago pendiente de verificación</a>
+            </div>
+          </section>
+
+          <aside class="booking-summary" aria-label="Resumen de la cita">
+            <h2 class="booking-summary-title">Resumen de la cita</h2>
+            <div class="booking-summary-pet">
+              <img class="booking-summary-image" src="../assets/images/mascotas/milo.jpg" alt="Mascota seleccionada" />
+              <div><span class="booking-summary-pet-name">Pendiente de selección</span><span class="booking-summary-pet-details">Mascota</span></div>
+            </div>
+            <div class="booking-summary-list">
+              <div class="booking-summary-row"><span class="booking-summary-label">Servicio</span><span class="booking-summary-value">Pendiente de selección</span></div>
+              <div class="booking-summary-row"><span class="booking-summary-label">Veterinario</span><span class="booking-summary-value">Pendiente de selección</span></div>
+              <div class="booking-summary-row"><span class="booking-summary-label">Fecha y hora</span><span class="booking-summary-value">Pendiente de selección</span></div>
+              <div class="booking-summary-row"><span class="booking-summary-label">Método de pago</span><span class="booking-summary-value">Pendiente de selección</span></div>
+            </div>
+            <div class="booking-summary-total"><span>Total a pagar</span><span>—</span></div>
+          </aside>
+        </div>
+      </div>
+    </main>
+    <footer class="site-footer dashboard-footer">
+      <div class="footer-content container-vet"><span class="footer-brand">VitaVet</span><nav class="footer-links" aria-label="Enlaces legales y de soporte"><a class="footer-link" href="#privacy">Privacidad</a><a class="footer-link" href="#terms">Términos</a><a class="footer-link" href="#support">Soporte</a></nav></div>
+      <p class="footer-copyright">© 2026 VitaVet Clínica Veterinaria &amp; Bienestar Animal. Todos los derechos reservados.</p>
+    </footer>
+    <script src="../js/mascota-fotos.js" defer></script>
+    <script src="../js/vendor/qrcode-1.5.0.js" defer></script>
+    <script src="../js/payment-card-validation.js" defer></script>
+    <script src="../js/booking-state.js" defer></script>
+  </body>
+</html>

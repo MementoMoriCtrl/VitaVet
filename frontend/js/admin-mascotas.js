@@ -10,6 +10,17 @@
   const form = document.querySelector("#petForm");
   const ownerSelect = form.elements.idUsuario;
   const title = document.querySelector("#petDialogTitle");
+  const historyDialog = document.querySelector("#clinicalHistoryDialog");
+  const historyOwner = document.querySelector("#clinicalHistoryOwner");
+  const historyEntries = document.querySelector("#clinicalHistoryEntries");
+  const historyFeedback = document.querySelector("#clinicalHistoryFeedback");
+  const historyDownload = document.querySelector("#downloadClinicalHistoryPdf");
+  const newClinicalRecordButton = document.querySelector("#newClinicalRecordButton");
+  const recordDialog = document.querySelector("#clinicalRecordDialog");
+  const recordForm = document.querySelector("#clinicalRecordForm");
+  const recordFeedback = document.querySelector("#clinicalRecordFeedback");
+  let historyPetId = null;
+  let savingRecord = false;
   let pets = [];
   let clients = [];
   let clientById = new Map();
@@ -106,12 +117,17 @@
       editButton.className = "admin-user-action";
       editButton.textContent = "Editar";
       editButton.addEventListener("click", () => editPet(pet.idMascota));
+      const historyButton = document.createElement("button");
+      historyButton.type = "button";
+      historyButton.className = "admin-user-action";
+      historyButton.textContent = "Ver historial";
+      historyButton.addEventListener("click", () => openClinicalHistory(pet));
       const deleteButton = document.createElement("button");
       deleteButton.type = "button";
       deleteButton.className = "admin-user-action is-danger";
       deleteButton.textContent = "Eliminar";
       deleteButton.addEventListener("click", () => deletePet(pet));
-      actions.append(editButton, deleteButton);
+      actions.append(historyButton, editButton, deleteButton);
       row.append(actions);
       return row;
     });
@@ -183,6 +199,125 @@
       showFeedback(error.message, true);
     }
   };
+
+  const renderClinicalHistory = (entries) => {
+    historyEntries.replaceChildren();
+    entries.forEach((entry) => {
+        const article = document.createElement("article");
+        article.className = "admin-user-form-note";
+        const heading = document.createElement("h3");
+        heading.textContent = `${entry.fechaAtencion || "Fecha no disponible"} · ${entry.motivoConsulta}`;
+        article.append(heading);
+        [
+          ["Veterinario", entry.veterinario], ["Evaluación general", entry.evaluacionGeneral],
+          ["Observaciones clínicas", entry.observacionesClinicas], ["Tratamiento o procedimiento", entry.tratamientoProcedimiento],
+          ["Recomendaciones y seguimiento", entry.recomendacionesSeguimiento]
+        ].forEach(([label, value]) => {
+          const paragraph = document.createElement("p");
+          paragraph.textContent = `${label}: ${value || "No disponible"}`;
+          article.append(paragraph);
+        });
+        if (entry.demostracion) {
+          const note = document.createElement("small");
+          note.textContent = "Dato de demostración académica; no corresponde a una atención real.";
+          article.append(note);
+        }
+        historyEntries.append(article);
+    });
+  };
+
+  const loadClinicalHistory = async (confirmation = "") => {
+    historyFeedback.hidden = true;
+    historyFeedback.textContent = "";
+    try {
+      const data = await request(`mascotas/${encodeURIComponent(historyPetId)}/historial`);
+      const entries = Array.isArray(data?.registros) ? data.registros : [];
+      renderClinicalHistory(entries);
+      if (confirmation || !entries.length) {
+        historyFeedback.textContent = confirmation || "Esta mascota aún no tiene atenciones registradas.";
+        historyFeedback.hidden = false;
+      }
+      historyDownload.disabled = false;
+    } catch (error) {
+      historyEntries.replaceChildren();
+      historyFeedback.textContent = error.message;
+      historyFeedback.hidden = false;
+      historyDownload.disabled = true;
+    }
+  };
+
+  const openClinicalHistory = async (pet) => {
+    historyPetId = pet.idMascota;
+    const age = Number(pet.edad);
+    historyOwner.textContent = `${pet.nombre} · ${pet.tipo} · ${pet.raza} · ${age} ${age === 1 ? "año" : "años"} · Propietario: ${fullName(clientById.get(String(pet.idUsuario))) || "No disponible"}`;
+    historyEntries.replaceChildren();
+    historyFeedback.hidden = true;
+    historyFeedback.textContent = "Cargando historial…";
+    historyFeedback.hidden = false;
+    historyDownload.disabled = true;
+    historyDialog.showModal();
+    await loadClinicalHistory();
+  };
+
+  const openClinicalRecordForm = () => {
+    recordForm.reset();
+    recordFeedback.hidden = true;
+    recordFeedback.textContent = "";
+    recordDialog.showModal();
+  };
+
+  newClinicalRecordButton.addEventListener("click", () => openClinicalRecordForm());
+
+  document.querySelector("#cancelClinicalRecord").addEventListener("click", () => recordDialog.close());
+  recordForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (savingRecord || !recordForm.reportValidity() || !historyPetId) return;
+    savingRecord = true;
+    const submitButton = recordForm.querySelector('[type="submit"]');
+    submitButton.disabled = true;
+    recordFeedback.hidden = true;
+    try {
+      const body = Object.fromEntries([
+        "fechaAtencion", "motivoConsulta", "veterinario", "evaluacionGeneral", "observacionesClinicas",
+        "tratamientoProcedimiento", "recomendacionesSeguimiento"
+      ].map((key) => [key, recordForm.elements[key].value.trim()]));
+      await request(`mascotas/${encodeURIComponent(historyPetId)}/historial/registros`, {
+        method: "POST", body: JSON.stringify(body)
+      });
+      recordDialog.close();
+      await loadClinicalHistory("Nueva atención registrada correctamente.");
+    } catch (error) {
+      recordFeedback.textContent = error.message || "No se pudo guardar la atención clínica.";
+      recordFeedback.hidden = false;
+    } finally {
+      savingRecord = false;
+      submitButton.disabled = false;
+    }
+  });
+
+  const downloadClinicalHistoryPdf = async () => {
+    if (!historyPetId) return;
+    historyDownload.disabled = true;
+    try {
+      const response = await fetch(`http://localhost:8080/api/mascotas/${encodeURIComponent(historyPetId)}/historial/pdf`, {
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (response.status === 401) { window.VitaVetAuth.logout(); return; }
+      if (!response.ok) throw new Error("No se pudo descargar el historial clínico.");
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `historial-clinico-mascota-${historyPetId}.pdf`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      historyFeedback.textContent = error.message;
+      historyFeedback.hidden = false;
+    } finally { historyDownload.disabled = false; }
+  };
+
+  document.querySelector("#closeClinicalHistory").addEventListener("click", () => historyDialog.close());
+  historyDownload.addEventListener("click", downloadClinicalHistoryPdf);
 
   const deletePet = async (pet) => {
     if (!window.confirm(`¿Deseas eliminar la mascota ${pet.nombre}?`)) return;

@@ -24,6 +24,7 @@
     <script src="../js/booking-compatibility.js" defer></script>
     <script src="../js/admin-citas.js" defer></script>
     <script src="../js/admin-pagos.js" defer></script>
+    <script src="../js/admin-ingresos.js" defer></script>
   </head>
   <body class="admin-page" hidden>
     <header class="admin-topbar">
@@ -52,6 +53,7 @@
           <a class="admin-nav-link" href="#" data-coming-soon="Servicios"><span aria-hidden="true">🩺</span> Servicios</a>
           <a class="admin-nav-link" href="#" data-coming-soon="Citas"><span aria-hidden="true">📅</span> Citas</a>
           <a class="admin-nav-link" href="#" data-coming-soon="Pagos"><span aria-hidden="true">💳</span> Pagos</a>
+          <a class="admin-nav-link" href="#" data-coming-soon="Ingresos"><span aria-hidden="true">📊</span> Ingresos mensuales</a>
         </nav>
         <div class="admin-sidebar-footer">
           <a class="admin-nav-link" href="dashboard.html"><span aria-hidden="true">🌐</span> Ir al sitio</a>
@@ -206,14 +208,40 @@
           <section class="admin-recent-section admin-users-section" aria-labelledby="paymentsTableTitle">
             <div class="admin-section-heading">
               <div><p class="admin-eyebrow">Pagos</p><h2 id="paymentsTableTitle">Pagos registrados</h2></div>
-              <button class="admin-users-primary" id="newPaymentButton" type="button">+ Nuevo pago</button>
+              <span class="admin-eyebrow" id="countPagos">0</span>
             </div>
             <div class="admin-table-wrap">
               <table class="admin-table">
-                <thead><tr><th>ID</th><th>Cita</th><th>Mascota</th><th>Modalidad</th><th>Método</th><th>Monto</th><th>Estado</th><th>Acciones</th></tr></thead>
-                <tbody id="paymentsTableBody"><tr><td colspan="8" class="admin-table-message">Cargando pagos...</td></tr></tbody>
+                <thead><tr><th>Código</th><th>Cliente</th><th>Mascota</th><th>Cita / servicio</th><th>Veterinario</th><th>Método</th><th>Importe</th><th>Operación</th><th>Comprobante</th><th>Estado</th><th>Acciones</th></tr></thead>
+                <tbody id="paymentsTableBody"><tr><td colspan="11" class="admin-table-message">Cargando pagos...</td></tr></tbody>
               </table>
             </div>
+          </section>
+        </div>
+        <div class="admin-content" id="adminRevenueModule" hidden>
+          <header class="admin-page-heading">
+            <p class="admin-eyebrow">VitaVet · Administración</p>
+            <h1>Ingresos mensuales</h1>
+            <p>Recaudación de los pagos verificados por fecha de confirmación.</p>
+          </header>
+          <section class="admin-revenue-overview" aria-labelledby="revenueSummaryTitle">
+            <div class="admin-revenue-controls">
+              <div>
+                <p class="admin-eyebrow">Resumen anual</p>
+                <h2 id="revenueSummaryTitle">Total recaudado</h2>
+              </div>
+              <label for="revenueYear">Año
+                <select id="revenueYear" class="admin-revenue-year"></select>
+              </label>
+            </div>
+            <strong id="annualRevenueTotal" class="admin-revenue-total" aria-live="polite">S/ 0.00</strong>
+          </section>
+          <section class="admin-revenue-chart-card" aria-labelledby="revenueChartTitle">
+            <div class="admin-section-heading">
+              <div><p class="admin-eyebrow">Evolución</p><h2 id="revenueChartTitle">Recaudación por mes</h2></div>
+            </div>
+            <p id="monthlyRevenueMessage" class="admin-revenue-message" role="status" aria-live="polite">Cargando ingresos…</p>
+            <div id="monthlyRevenueChart" class="admin-revenue-chart" role="list" aria-label="Ingresos de cada mes" hidden></div>
           </section>
         </div>
       </main>
@@ -261,6 +289,36 @@
         </div>
       </form>
     </dialog>
+    <dialog class="admin-user-dialog" id="clinicalHistoryDialog" aria-labelledby="clinicalHistoryTitle">
+      <section class="admin-user-form">
+        <h2 id="clinicalHistoryTitle">Historial clínico veterinario</h2>
+        <p id="clinicalHistoryOwner" class="admin-user-form-note"></p>
+        <div id="clinicalHistoryEntries" aria-live="polite"></div>
+        <p id="clinicalHistoryFeedback" role="status" aria-live="polite" hidden></p>
+        <div class="admin-user-form-actions">
+          <button class="admin-users-primary" id="newClinicalRecordButton" type="button">+ Registrar nueva atención</button>
+          <button class="admin-users-secondary" id="closeClinicalHistory" type="button">Cerrar</button>
+          <button class="admin-users-primary" id="downloadClinicalHistoryPdf" type="button" disabled>Descargar historial PDF</button>
+        </div>
+      </section>
+    </dialog>
+    <dialog class="admin-user-dialog" id="clinicalRecordDialog" aria-labelledby="clinicalRecordTitle">
+      <form id="clinicalRecordForm" class="admin-user-form">
+        <h2 id="clinicalRecordTitle">Registrar nueva atención</h2>
+        <label>Fecha de atención<input name="fechaAtencion" type="date" required /></label>
+        <label>Motivo de consulta<input name="motivoConsulta" type="text" maxlength="160" required /></label>
+        <label>Veterinario<input name="veterinario" type="text" maxlength="120" required /></label>
+        <label>Evaluación general<textarea name="evaluacionGeneral" maxlength="500" rows="3" required></textarea></label>
+        <label>Observaciones clínicas<textarea name="observacionesClinicas" maxlength="700" rows="3" required></textarea></label>
+        <label>Tratamiento o procedimiento<textarea name="tratamientoProcedimiento" maxlength="500" rows="3" required></textarea></label>
+        <label>Recomendaciones y seguimiento<textarea name="recomendacionesSeguimiento" maxlength="500" rows="3" required></textarea></label>
+        <p id="clinicalRecordFeedback" role="status" aria-live="polite" hidden></p>
+        <div class="admin-user-form-actions">
+          <button class="admin-users-secondary" id="cancelClinicalRecord" type="button">Cancelar</button>
+          <button class="admin-users-primary" type="submit">Registrar atención</button>
+        </div>
+      </form>
+    </dialog>
     <dialog class="admin-user-dialog" id="veterinarianDialog" aria-labelledby="veterinarianDialogTitle">
       <form id="veterinarianForm" class="admin-user-form">
         <h2 id="veterinarianDialogTitle">Nuevo veterinario</h2>
@@ -305,20 +363,6 @@
         <p id="newAppointmentStatus" class="admin-user-form-note">El estado inicial será Programada.</p>
         <div class="admin-user-form-actions">
           <button class="admin-users-secondary" id="cancelAppointmentButton" type="button">Cancelar</button>
-          <button class="admin-users-primary" type="submit">Guardar</button>
-        </div>
-      </form>
-    </dialog>
-    <dialog class="admin-user-dialog" id="paymentDialog" aria-labelledby="paymentDialogTitle">
-      <form id="paymentForm" class="admin-user-form">
-        <h2 id="paymentDialogTitle">Nuevo pago</h2>
-        <label>Cita<select name="idCita" required><option value="">Selecciona una cita</option></select></label>
-        <label>Modalidad<select name="modalidad" required><option value="online">online</option><option value="presencial">presencial</option></select></label>
-        <label>Método<select name="metodo" required><option value="tarjeta">tarjeta</option><option value="yape">yape</option><option value="efectivo">efectivo</option></select></label>
-        <label>Monto (S/)<input name="monto" type="number" min="0" max="99999999.99" step="0.01" required /></label>
-        <label>Estado<select name="estado" required><option value="Pendiente">Pendiente</option><option value="Pagado">Pagado</option><option value="Cancelado">Cancelado</option></select></label>
-        <div class="admin-user-form-actions">
-          <button class="admin-users-secondary" id="cancelPaymentButton" type="button">Cancelar</button>
           <button class="admin-users-primary" type="submit">Guardar</button>
         </div>
       </form>
