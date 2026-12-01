@@ -28,6 +28,120 @@ class PagoRegistroServiceTest {
     private final PagoRegistroService service = new PagoRegistroService(citas, pagos, servicios, storage);
     private final Jwt client = Jwt.withTokenValue("test-token").header("alg", "none")
             .subject("8").claim("rol", "CLIENTE").build();
+    private final Jwt admin = Jwt.withTokenValue("admin-token").header("alg", "none")
+            .subject("6").claim("rol", "ADMIN").build();
+
+    @Test
+    void adminCreaPagoPendienteConPrecioDelServicioSinMetodoNiComprobanteYReintentoEsIdempotente() {
+        Cita appointment = new Cita();
+        appointment.setIdCita(70);
+        appointment.setIdServicio(5);
+        Servicio catalogService = new Servicio();
+        catalogService.setPrecio(87.50);
+        Pago saved = new Pago();
+        saved.setIdPago(90);
+        saved.setIdCita(70);
+        saved.setEstado("Pendiente");
+        saved.setMonto(87.50);
+        when(citas.findByIdForUpdate(70)).thenReturn(Optional.of(appointment));
+        when(pagos.findByIdCita(70)).thenReturn(Optional.empty(), Optional.of(saved));
+        when(servicios.findById(5)).thenReturn(Optional.of(catalogService));
+        when(pagos.save(any(Pago.class))).thenAnswer(invocation -> {
+            Pago payment = invocation.getArgument(0);
+            payment.setIdPago(90);
+            return payment;
+        });
+
+        Pago first = service.registrarPendienteAdministrativo(70, admin);
+        Pago retry = service.registrarPendienteAdministrativo(70, admin);
+
+        assertEquals(90, first.getIdPago());
+        assertEquals(70, first.getIdCita());
+        assertEquals(87.50, first.getMonto());
+        assertEquals("Pendiente", first.getEstado());
+        assertEquals("online", first.getModalidad());
+        assertNull(first.getMetodo());
+        assertNull(first.getNumeroOperacion());
+        assertNull(first.getComprobanteRef());
+        assertEquals(first.getIdPago(), retry.getIdPago());
+        verify(pagos, org.mockito.Mockito.times(1)).save(any(Pago.class));
+    }
+
+    @Test
+    void clienteNoPuedeCrearPendientesAdministrativosYEdicionNoTocaVerificados() {
+        assertThrows(ResponseStatusException.class, () -> service.registrarPendienteAdministrativo(71, client));
+        verify(citas, org.mockito.Mockito.never()).findByIdForUpdate(71);
+
+        Cita appointment = new Cita();
+        appointment.setIdCita(72);
+        appointment.setIdServicio(5);
+        Pago verified = new Pago();
+        verified.setIdPago(92);
+        verified.setIdCita(72);
+        verified.setEstado("VERIFICADO");
+        verified.setMonto(65.00);
+        when(citas.findByIdForUpdate(72)).thenReturn(Optional.of(appointment));
+        when(pagos.findByIdCita(72)).thenReturn(Optional.of(verified));
+        when(pagos.findByIdForUpdate(92)).thenReturn(Optional.of(verified));
+
+        service.actualizarImportePendiente(72, admin);
+
+        assertEquals(65.00, verified.getMonto());
+        verify(pagos, org.mockito.Mockito.never()).save(verified);
+        verify(servicios, org.mockito.Mockito.never()).findById(5);
+    }
+
+    @Test
+    void edicionActualizaSoloElImporteDePagoPendienteSinComprobante() {
+        Cita appointment = new Cita();
+        appointment.setIdServicio(5);
+        Pago pending = new Pago();
+        pending.setIdPago(93);
+        pending.setIdCita(74);
+        pending.setEstado("Pendiente");
+        pending.setMonto(65.00);
+        Servicio currentService = new Servicio();
+        currentService.setPrecio(97.25);
+        when(citas.findByIdForUpdate(74)).thenReturn(Optional.of(appointment));
+        when(pagos.findByIdCita(74)).thenReturn(Optional.of(pending));
+        when(pagos.findByIdForUpdate(93)).thenReturn(Optional.of(pending));
+        when(servicios.findById(5)).thenReturn(Optional.of(currentService));
+        when(pagos.save(pending)).thenReturn(pending);
+
+        service.actualizarImportePendiente(74, admin);
+
+        assertEquals(97.25, pending.getMonto());
+        verify(pagos).save(pending);
+    }
+
+    @Test
+    void continuarDesdePagoPendienteReutilizaLaFilaYConservaElImporteDelServicio() {
+        Cita appointment = new Cita();
+        Pago pending = new Pago();
+        pending.setIdPago(94);
+        pending.setIdCita(73);
+        pending.setModalidad("online");
+        pending.setEstado("Pendiente");
+        pending.setMonto(87.50);
+        when(citas.findByIdForUpdate(73)).thenReturn(Optional.of(appointment));
+        when(citas.existsByIdCitaAndUsuarioId(73, 8)).thenReturn(true);
+        when(pagos.findByIdCita(73)).thenReturn(Optional.of(pending));
+        when(storage.store(any())).thenReturn(new PagoComprobanteStorage.StoredImage(
+                "pending-proof.png", new byte[]{1}, "image/png"));
+        when(pagos.save(any(Pago.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        var proof = new org.springframework.mock.web.MockMultipartFile(
+                "comprobante", "proof.png", "image/png", new byte[]{1});
+
+        Pago updated = service.registrar(73, "online", "plin", "OP-73", proof, client);
+
+        assertEquals(94, updated.getIdPago());
+        assertEquals("online", updated.getModalidad());
+        assertEquals(87.50, updated.getMonto());
+        assertEquals("plin", updated.getMetodo());
+        assertEquals("Pendiente", updated.getEstado());
+        assertEquals("pending-proof.png", updated.getComprobanteRef());
+        verify(pagos, org.mockito.Mockito.never()).saveAndFlush(any(Pago.class));
+    }
 
     @Test
     void reenvioTrasRechazoActualizaPagoExistenteYLoDevuelveAPendiente() {

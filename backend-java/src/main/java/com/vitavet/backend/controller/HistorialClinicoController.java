@@ -3,6 +3,8 @@ package com.vitavet.backend.controller;
 import com.vitavet.backend.dto.HistorialClinicoResponse;
 import com.vitavet.backend.dto.HistorialClinicoUpdateRequest;
 import com.vitavet.backend.service.HistorialClinicoService;
+import com.vitavet.backend.service.AuditoriaService;
+import com.vitavet.backend.model.ResultadoAuditoria;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -21,8 +23,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 @RequestMapping("/api/mascotas/{idMascota}/historial")
 public class HistorialClinicoController {
     private final HistorialClinicoService historial;
+    private final AuditoriaService auditoria;
 
-    public HistorialClinicoController(HistorialClinicoService historial) { this.historial = historial; }
+    public HistorialClinicoController(HistorialClinicoService historial, AuditoriaService auditoria) { this.historial = historial; this.auditoria = auditoria; }
 
     @GetMapping
     public HistorialClinicoResponse consultar(@PathVariable Integer idMascota, @AuthenticationPrincipal Jwt jwt) {
@@ -33,13 +36,17 @@ public class HistorialClinicoController {
     public HistorialClinicoResponse.Registro actualizar(@PathVariable Integer idMascota,
             @PathVariable Integer idRegistro, @RequestBody HistorialClinicoUpdateRequest datos,
             @AuthenticationPrincipal Jwt jwt) {
-        return historial.actualizar(idMascota, idRegistro, datos, jwt);
+        HistorialClinicoResponse.Registro updated = historial.actualizar(idMascota, idRegistro, datos, jwt);
+        auditoria.registrar(jwt, "HISTORIAL_CLINICO", "MODIFICAR", "Se modificó una atención clínica.", "RegistroClinico", idRegistro, ResultadoAuditoria.EXITOSA, null, "Mascota " + idMascota);
+        return updated;
     }
 
     @PostMapping("/registros")
     public HistorialClinicoResponse.Registro registrar(@PathVariable Integer idMascota,
             @RequestBody HistorialClinicoUpdateRequest datos, @AuthenticationPrincipal Jwt jwt) {
-        return historial.registrar(idMascota, datos, jwt);
+        HistorialClinicoResponse.Registro created = historial.registrar(idMascota, datos, jwt);
+        auditoria.registrar(jwt, "HISTORIAL_CLINICO", "REGISTRAR", "Se registró una atención clínica.", "RegistroClinico", created.id(), ResultadoAuditoria.EXITOSA, null, "Mascota " + idMascota);
+        return created;
     }
 
     @GetMapping("/pdf")

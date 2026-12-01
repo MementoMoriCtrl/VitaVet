@@ -6,12 +6,16 @@ import com.vitavet.backend.repository.CitaRepository;
 import com.vitavet.backend.repository.MascotaRepository;
 import com.vitavet.backend.security.JwtIdentity;
 import com.vitavet.backend.service.CitaBookingService;
+import com.vitavet.backend.service.PagoRegistroService;
+import com.vitavet.backend.service.AuditoriaService;
+import com.vitavet.backend.model.ResultadoAuditoria;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
 import java.util.List;
@@ -25,12 +29,16 @@ public class CitaController {
     private final CitaRepository citaRepository;
     private final MascotaRepository mascotaRepository;
     private final CitaBookingService citaBookingService;
+    private final PagoRegistroService pagoRegistroService;
+    private final AuditoriaService auditoria;
 
     public CitaController(CitaRepository citaRepository, MascotaRepository mascotaRepository,
-                          CitaBookingService citaBookingService) {
+                          CitaBookingService citaBookingService, PagoRegistroService pagoRegistroService, AuditoriaService auditoria) {
         this.citaRepository = citaRepository;
         this.mascotaRepository = mascotaRepository;
         this.citaBookingService = citaBookingService;
+        this.pagoRegistroService = pagoRegistroService;
+        this.auditoria = auditoria;
     }
 
     @GetMapping
@@ -57,12 +65,17 @@ public class CitaController {
     }
 
     @PostMapping
+    @Transactional
     public ResponseEntity<Cita> crearCita(@RequestBody Cita cita, @AuthenticationPrincipal Jwt jwt) {
         validarMascotaParaUsuario(cita.getIdMascota(), jwt);
-        return ResponseEntity.ok(citaBookingService.reservar(cita));
+        Cita creada = citaBookingService.reservar(cita);
+        if (JwtIdentity.isAdmin(jwt)) pagoRegistroService.registrarPendienteAdministrativo(creada.getIdCita(), jwt);
+        auditoria.registrar(jwt, "CITAS", "CREAR", "Se creó una cita.", "Cita", creada.getIdCita(), ResultadoAuditoria.EXITOSA, null, null);
+        return ResponseEntity.ok(creada);
     }
 
     @PutMapping("/{id}")
+    @Transactional
     public ResponseEntity<Cita> actualizarCita(
             @PathVariable Integer id,
             @RequestBody Cita datosCita,
@@ -82,21 +95,32 @@ public class CitaController {
             if (datosCita.getIdMascota() != null && !datosCita.getIdMascota().equals(current.getIdMascota())) {
                 return ResponseEntity.notFound().build();
             }
-            return ResponseEntity.ok(citaBookingService.cancelar(id));
+            Cita cancelada = citaBookingService.cancelar(id);
+            auditoria.registrar(jwt, "CITAS", "CANCELAR", "Se canceló una cita.", "Cita", id, ResultadoAuditoria.EXITOSA, null, null);
+            return ResponseEntity.ok(cancelada);
         }
 
         return switch (requestedStatus) {
             case "PROGRAMADA" -> {
                 validarMascotaParaUsuario(datosCita.getIdMascota(), jwt);
-                yield ResponseEntity.ok(citaBookingService.reprogramar(id, datosCita));
+                Cita actualizada = citaBookingService.reprogramar(id, datosCita);
+                if (JwtIdentity.isAdmin(jwt)) pagoRegistroService.actualizarImportePendiente(id, jwt);
+                auditoria.registrar(jwt, "CITAS", "REPROGRAMAR", "Se reprogramó una cita.", "Cita", id, ResultadoAuditoria.EXITOSA, null, null);
+                yield ResponseEntity.ok(actualizada);
             }
-            case "CANCELADA" -> ResponseEntity.ok(citaBookingService.cancelar(id));
+            case "CANCELADA" -> {
+                Cita cancelada = citaBookingService.cancelar(id);
+                auditoria.registrar(jwt, "CITAS", "CANCELAR", "Se canceló una cita.", "Cita", id, ResultadoAuditoria.EXITOSA, null, null);
+                yield ResponseEntity.ok(cancelada);
+            }
             case "COMPLETADA" -> {
                 if (!sameBookingDetails(current, datosCita)) {
                     throw new ResponseStatusException(HttpStatus.CONFLICT,
                             "No se puede completar una cita y cambiar sus datos en la misma operación.");
                 }
-                yield ResponseEntity.ok(citaBookingService.completar(id));
+                Cita completada = citaBookingService.completar(id);
+                auditoria.registrar(jwt, "CITAS", "FINALIZAR", "Se completó una cita.", "Cita", id, ResultadoAuditoria.EXITOSA, null, null);
+                yield ResponseEntity.ok(completada);
             }
             default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "El estado debe ser Programada, Completada o Cancelada.");
@@ -108,6 +132,7 @@ public class CitaController {
     public ResponseEntity<Void> cancelarCita(@PathVariable Integer id, @AuthenticationPrincipal Jwt jwt) {
         if (!JwtIdentity.isAdmin(jwt)) return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         citaBookingService.cancelar(id);
+        auditoria.registrar(jwt, "CITAS", "CANCELAR", "Se canceló una cita.", "Cita", id, ResultadoAuditoria.EXITOSA, null, null);
         return ResponseEntity.noContent().build();
     }
 

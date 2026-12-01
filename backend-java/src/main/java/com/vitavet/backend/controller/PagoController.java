@@ -10,6 +10,8 @@ import com.vitavet.backend.service.PagoComprobanteStorage;
 import com.vitavet.backend.service.PagoPdfService;
 import com.vitavet.backend.service.PagoRegistroService;
 import com.vitavet.backend.service.IngresosMensualesService;
+import com.vitavet.backend.service.AuditoriaService;
+import com.vitavet.backend.model.ResultadoAuditoria;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.http.CacheControl;
@@ -34,16 +36,18 @@ public class PagoController {
     private final PagoComprobanteStorage comprobantes;
     private final PagoPdfService pdfService;
     private final IngresosMensualesService ingresosMensualesService;
+    private final AuditoriaService auditoria;
 
     public PagoController(PagoRepository pagoRepository, CitaRepository citaRepository,
                           PagoRegistroService registroService, PagoComprobanteStorage comprobantes,
-                          PagoPdfService pdfService, IngresosMensualesService ingresosMensualesService) {
+                          PagoPdfService pdfService, IngresosMensualesService ingresosMensualesService, AuditoriaService auditoria) {
         this.pagoRepository = pagoRepository;
         this.citaRepository = citaRepository;
         this.registroService = registroService;
         this.comprobantes = comprobantes;
         this.pdfService = pdfService;
         this.ingresosMensualesService = ingresosMensualesService;
+        this.auditoria = auditoria;
     }
 
     @GetMapping
@@ -90,7 +94,9 @@ public class PagoController {
         if (pagoRepository.findByIdCita(pago.getIdCita()).isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "La cita ya tiene un pago registrado.");
         }
-        return ResponseEntity.ok(pagoRepository.save(pago));
+        Pago creado = pagoRepository.save(pago);
+        auditoria.registrar(jwt, "PAGOS", "CREAR", "Se creó un pago pendiente.", "Pago", creado.getIdPago(), ResultadoAuditoria.EXITOSA, null, null);
+        return ResponseEntity.ok(creado);
     }
 
     @PostMapping(path = "/registrar", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -101,8 +107,9 @@ public class PagoController {
             @RequestParam String numeroOperacion,
             @RequestPart(value = "comprobante", required = false) MultipartFile comprobante,
             @AuthenticationPrincipal Jwt jwt) {
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(registroService.registrar(idCita, modalidad, metodo, numeroOperacion, comprobante, jwt));
+        Pago creado = registroService.registrar(idCita, modalidad, metodo, numeroOperacion, comprobante, jwt);
+        auditoria.registrar(jwt, "PAGOS", "REGISTRAR_COMPROBANTE", "Se registró un comprobante de pago.", "Pago", creado.getIdPago(), ResultadoAuditoria.EXITOSA, null, null);
+        return ResponseEntity.status(HttpStatus.CREATED).body(creado);
     }
 
     @GetMapping("/{id}/comprobante")
@@ -153,6 +160,18 @@ public class PagoController {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                     "No se puede verificar un cobro con tarjeta hasta integrar una pasarela de pago.");
         }
+        if (target.equals("VERIFICADO") && (pago.getModalidad() == null || pago.getMetodo() == null
+                || pago.getModalidad().isBlank() || pago.getMetodo().isBlank())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Selecciona un método de pago antes de verificar el registro.");
+        }
+        if (target.equals("VERIFICADO") && "online".equalsIgnoreCase(pago.getModalidad())
+                && ("yape".equalsIgnoreCase(pago.getMetodo()) || "plin".equalsIgnoreCase(pago.getMetodo()))
+                && (pago.getNumeroOperacion() == null || pago.getNumeroOperacion().isBlank()
+                || pago.getComprobanteRef() == null || pago.getComprobanteRef().isBlank())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "No se puede verificar sin número de operación y comprobante.");
+        }
         if (target.equals("RECHAZADO") && (request.motivo() == null || request.motivo().isBlank()
                 || request.motivo().trim().length() > 500)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Indica un motivo de rechazo de hasta 500 caracteres.");
@@ -160,7 +179,9 @@ public class PagoController {
         pago.setEstado(target);
         pago.setMotivoRechazo(target.equals("RECHAZADO") ? request.motivo().trim() : null);
         pago.setFechaVerificacion(java.time.LocalDateTime.now());
-        return ResponseEntity.ok(pagoRepository.save(pago));
+        Pago actualizado = pagoRepository.save(pago);
+        auditoria.registrar(jwt, "PAGOS", target, target.equals("VERIFICADO") ? "Se verificó un pago." : "Se rechazó un pago.", "Pago", id, ResultadoAuditoria.EXITOSA, null, null);
+        return ResponseEntity.ok(actualizado);
     }
 
     @PutMapping("/{id}")
@@ -193,7 +214,9 @@ public class PagoController {
                         }
                         pago.setModalidad(datos.getModalidad());
                         pago.setMetodo(datos.getMetodo());
-                        return ResponseEntity.ok(pagoRepository.save(pago));
+                        Pago actualizado = pagoRepository.save(pago);
+                        auditoria.registrar(jwt, "PAGOS", "MODIFICAR", "Se modificó un pago.", "Pago", id, ResultadoAuditoria.EXITOSA, null, null);
+                        return ResponseEntity.ok(actualizado);
                     }
                     pago.setIdCita(datos.getIdCita());
                     pago.setModalidad(datos.getModalidad());
@@ -204,7 +227,9 @@ public class PagoController {
                     }
                     pago.setEstado(datos.getEstado());
 
-                    return ResponseEntity.ok(pagoRepository.save(pago));
+                    Pago actualizado = pagoRepository.save(pago);
+                    auditoria.registrar(jwt, "PAGOS", "MODIFICAR", "Se modificó un pago.", "Pago", id, ResultadoAuditoria.EXITOSA, null, null);
+                    return ResponseEntity.ok(actualizado);
                 })
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -218,6 +243,7 @@ public class PagoController {
                 .map(pago -> {
                     if (pago.getComprobanteRef() != null) return ResponseEntity.status(403).<Void>build();
                     pagoRepository.delete(pago);
+                    auditoria.registrar(jwt, "PAGOS", "ELIMINAR", "Se eliminó un pago.", "Pago", id, ResultadoAuditoria.EXITOSA, null, null);
                     return ResponseEntity.noContent().<Void>build();
                 })
                 .orElse(ResponseEntity.notFound().build());

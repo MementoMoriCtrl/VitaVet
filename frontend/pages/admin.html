@@ -25,6 +25,7 @@
     <script src="../js/admin-citas.js" defer></script>
     <script src="../js/admin-pagos.js" defer></script>
     <script src="../js/admin-ingresos.js" defer></script>
+    <script src="../js/admin-auditoria.js" defer></script>
   </head>
   <body class="admin-page" hidden>
     <header class="admin-topbar">
@@ -54,6 +55,7 @@
           <a class="admin-nav-link" href="#" data-coming-soon="Citas"><span aria-hidden="true">📅</span> Citas</a>
           <a class="admin-nav-link" href="#" data-coming-soon="Pagos"><span aria-hidden="true">💳</span> Pagos</a>
           <a class="admin-nav-link" href="#" data-coming-soon="Ingresos"><span aria-hidden="true">📊</span> Ingresos mensuales</a>
+          <a class="admin-nav-link" href="#" data-coming-soon="Auditoría"><span aria-hidden="true">🧾</span> Informes de auditoría</a>
         </nav>
         <div class="admin-sidebar-footer">
           <a class="admin-nav-link" href="dashboard.html"><span aria-hidden="true">🌐</span> Ir al sitio</a>
@@ -244,6 +246,25 @@
             <div id="monthlyRevenueChart" class="admin-revenue-chart" role="list" aria-label="Ingresos de cada mes" hidden></div>
           </section>
         </div>
+        <div class="admin-content" id="adminAuditModule" hidden>
+          <header class="admin-page-heading"><p class="admin-eyebrow">VitaVet · Administración</p><h1>Informes de auditoría</h1><p>Consulta y supervisa las actividades realizadas en la plataforma.</p></header>
+          <div class="admin-feedback" id="auditFeedback" role="status" aria-live="polite" hidden></div>
+          <section class="admin-audit-metrics" aria-label="Indicadores de auditoría">
+            <article><span>Total de actividades</span><strong id="auditTotal">—</strong></article><article><span>Actividades del día</span><strong id="auditToday">—</strong></article><article><span>Usuarios con actividad</span><strong id="auditUsers">—</strong></article><article><span>Operaciones fallidas</span><strong id="auditFailed">—</strong></article>
+          </section>
+          <form class="admin-audit-filters" id="auditFilters">
+            <label>Desde<input name="desde" type="date"></label><label>Hasta<input name="hasta" type="date"></label>
+            <label>Usuario<input name="usuario" type="search" maxlength="120" placeholder="Nombre o ID"></label>
+            <label>Módulo<select name="modulo"><option value="">Todos</option><option>USUARIOS</option><option>MASCOTAS</option><option>VETERINARIOS</option><option>SERVICIOS</option><option>CITAS</option><option>PAGOS</option><option>HISTORIAL_CLINICO</option></select></label>
+            <label>Acción<select name="accion"><option value="">Todas</option><option>CREAR</option><option>MODIFICAR</option><option>MODIFICAR_PERFIL</option><option>ELIMINAR</option><option>REPROGRAMAR</option><option>CANCELAR</option><option>FINALIZAR</option><option>REGISTRAR_COMPROBANTE</option><option>VERIFICADO</option><option>RECHAZADO</option><option>LOGIN_EXITOSO</option><option>LOGIN_FALLIDO</option><option>OPERACION_FALLIDA</option></select></label>
+            <label>Resultado<select name="resultado"><option value="">Todos</option><option value="EXITOSA">Exitosa</option><option value="FALLIDA">Fallida</option></select></label>
+            <div class="admin-audit-filter-actions"><button class="admin-users-primary" type="submit">Buscar</button><button class="admin-users-secondary" id="auditClear" type="button">Limpiar</button><button class="admin-users-secondary" id="auditExport" type="button">Descargar PDF</button></div>
+          </form>
+          <section class="admin-recent-section" aria-labelledby="auditTableTitle"><div class="admin-section-heading"><div><p class="admin-eyebrow">Trazabilidad</p><h2 id="auditTableTitle">Actividades registradas</h2></div><span id="auditPageInfo" class="admin-section-caption"></span></div>
+            <div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>ID</th><th>Fecha y hora</th><th>Usuario</th><th>Módulo</th><th>Acción</th><th>Descripción</th><th>Resultado</th><th>Detalle</th></tr></thead><tbody id="auditTableBody"><tr><td colspan="8" class="admin-table-message">Cargando actividades…</td></tr></tbody></table></div>
+            <div class="admin-audit-pagination"><button class="admin-users-secondary" id="auditPrevious" type="button">Anterior</button><button class="admin-users-secondary" id="auditNext" type="button">Siguiente</button></div>
+          </section>
+        </div>
       </main>
     </div>
 
@@ -366,6 +387,9 @@
           <button class="admin-users-primary" type="submit">Guardar</button>
         </div>
       </form>
+    </dialog>
+    <dialog class="admin-user-dialog" id="auditDetailDialog" aria-labelledby="auditDetailTitle">
+      <section class="admin-user-form"><h2 id="auditDetailTitle">Detalle de actividad</h2><dl class="admin-audit-detail" id="auditDetailContent"></dl><div class="admin-user-form-actions"><button class="admin-users-secondary" id="closeAuditDetail" type="button">Cerrar</button></div></section>
     </dialog>
   </body>
 </html>

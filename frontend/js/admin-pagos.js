@@ -139,7 +139,10 @@
       } else proofCell.textContent = "Sin comprobante";
 
       const cardRequest = String(payment.metodo || "").toLowerCase() === "tarjeta";
-      const paymentState = pending(payment) && cardRequest
+      const unconfiguredPending = pending(payment) && (!payment.modalidad || !payment.metodo);
+      const paymentState = unconfiguredPending
+        ? "Pendiente de selección de método"
+        : pending(payment) && cardRequest
         ? "Solicitud pendiente: no hay pasarela de tarjeta"
         : String(payment.estado || "").toUpperCase() === "PENDIENTE" && payment.comprobanteRef
           ? "Pendiente de verificación" : displayState(payment);
@@ -155,7 +158,12 @@
         catch (error) { showFeedback(error.message, true); }
       });
       actions.append(pdfButton);
-      if (pending(payment)) {
+      if (pending(payment) && unconfiguredPending) {
+        const waiting = document.createElement("span");
+        waiting.className = "admin-eyebrow";
+        waiting.textContent = "Esperando método de pago";
+        actions.append(waiting);
+      } else if (pending(payment)) {
         const reject = document.createElement("button");
         reject.type = "button";
         reject.className = "admin-user-action is-danger";

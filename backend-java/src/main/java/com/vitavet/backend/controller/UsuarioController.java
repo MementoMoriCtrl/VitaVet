@@ -16,6 +16,8 @@ import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
+import com.vitavet.backend.service.AuditoriaService;
+import com.vitavet.backend.model.ResultadoAuditoria;
 
 @RestController
 @RequestMapping("/api/usuarios")
@@ -24,10 +26,12 @@ public class UsuarioController {
 
     private final UsuarioRepository usuarioRepository;
     private final PasswordEncoder passwordEncoder;
+    private final AuditoriaService auditoria;
 
-    public UsuarioController(UsuarioRepository usuarioRepository, PasswordEncoder passwordEncoder) {
+    public UsuarioController(UsuarioRepository usuarioRepository, PasswordEncoder passwordEncoder, AuditoriaService auditoria) {
         this.usuarioRepository = usuarioRepository;
         this.passwordEncoder = passwordEncoder;
+        this.auditoria = auditoria;
     }
 
     @GetMapping
@@ -62,7 +66,9 @@ public class UsuarioController {
                                 usuario.setApellido(datosUsuario.getApellido().trim());
                                 usuario.setCorreo(correo);
                                 usuario.setTelefono(datosUsuario.getTelefono().trim());
-                                return ResponseEntity.ok(usuarioRepository.save(usuario));
+                                Usuario actualizado = usuarioRepository.save(usuario);
+                                auditoria.registrar(jwt, "USUARIOS", "MODIFICAR_PERFIL", "Se actualizaron los datos del perfil.", "Usuario", actualizado.getIdUsuario(), ResultadoAuditoria.EXITOSA, null, null);
+                                return ResponseEntity.ok(actualizado);
                             });
                 })
                 .orElse(ResponseEntity.notFound().build());
@@ -112,7 +118,9 @@ public class UsuarioController {
         }
         usuario.setPassword(passwordEncoder.encode(usuario.getPassword()));
         try {
-            return ResponseEntity.ok(usuarioRepository.save(usuario));
+            Usuario creado = usuarioRepository.save(usuario);
+            auditoria.registrarActual("USUARIOS", "CREAR", "Se creó una cuenta desde administración.", "Usuario", creado.getIdUsuario(), ResultadoAuditoria.EXITOSA);
+            return ResponseEntity.ok(creado);
         } catch (DataIntegrityViolationException exception) {
             return error(HttpStatus.CONFLICT, mensajeConflictoUnico(exception));
         }
@@ -156,7 +164,9 @@ public class UsuarioController {
                         return error(HttpStatus.CONFLICT, conflicto);
                     }
                     try {
-                        return ResponseEntity.ok(usuarioRepository.save(usuario));
+                        Usuario actualizado = usuarioRepository.save(usuario);
+                        auditoria.registrarActual("USUARIOS", "MODIFICAR", "Se modificó una cuenta desde administración.", "Usuario", id, ResultadoAuditoria.EXITOSA);
+                        return ResponseEntity.ok(actualizado);
                     } catch (DataIntegrityViolationException exception) {
                         return error(HttpStatus.CONFLICT, mensajeConflictoUnico(exception));
                     }
@@ -241,6 +251,7 @@ public class UsuarioController {
         }
 
         usuarioRepository.deleteById(id);
+        auditoria.registrarActual("USUARIOS", "ELIMINAR", "Se eliminó una cuenta.", "Usuario", id, ResultadoAuditoria.EXITOSA);
         return ResponseEntity.noContent().build();
     }
 }

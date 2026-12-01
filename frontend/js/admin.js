@@ -18,7 +18,7 @@
   const body = document.body;
   body.hidden = false;
   const requestedSection = new URLSearchParams(window.location.search).get("seccion");
-  const activeSection = ["usuarios", "mascotas", "veterinarios", "servicios", "citas", "pagos", "ingresos"].includes(requestedSection) ? requestedSection : null;
+  const activeSection = ["usuarios", "mascotas", "veterinarios", "servicios", "citas", "pagos", "ingresos", "auditoria"].includes(requestedSection) ? requestedSection : null;
   const usersView = activeSection === "usuarios";
   const petsView = activeSection === "mascotas";
   const veterinariansView = activeSection === "veterinarios";
@@ -26,6 +26,7 @@
   const appointmentsView = activeSection === "citas";
   const paymentsView = activeSection === "pagos";
   const revenueView = activeSection === "ingresos";
+  const auditView = activeSection === "auditoria";
   const dashboardContent = document.querySelector("#adminDashboardContent");
   const usersModule = document.querySelector("#adminUsersModule");
   const petsModule = document.querySelector("#adminPetsModule");
@@ -34,7 +35,8 @@
   const appointmentsModule = document.querySelector("#adminAppointmentsModule");
   const paymentsModule = document.querySelector("#adminPaymentsModule");
   const revenueModule = document.querySelector("#adminRevenueModule");
-  if (dashboardContent) dashboardContent.hidden = usersView || petsView || veterinariansView || servicesView || appointmentsView || paymentsView || revenueView;
+  const auditModule = document.querySelector("#adminAuditModule");
+  if (dashboardContent) dashboardContent.hidden = usersView || petsView || veterinariansView || servicesView || appointmentsView || paymentsView || revenueView || auditView;
   if (usersModule) usersModule.hidden = !usersView;
   if (petsModule) petsModule.hidden = !petsView;
   if (veterinariansModule) veterinariansModule.hidden = !veterinariansView;
@@ -42,6 +44,7 @@
   if (appointmentsModule) appointmentsModule.hidden = !appointmentsView;
   if (paymentsModule) paymentsModule.hidden = !paymentsView;
   if (revenueModule) revenueModule.hidden = !revenueView;
+  if (auditModule) auditModule.hidden = !auditView;
   const moduleNav = activeSection
     ? document.querySelector(`[data-coming-soon="${{
       usuarios: "Usuarios",
@@ -50,7 +53,8 @@
       servicios: "Servicios",
       citas: "Citas",
       pagos: "Pagos",
-      ingresos: "Ingresos"
+      ingresos: "Ingresos",
+      auditoria: "Auditoría"
     }[activeSection]}"]`)
     : null;
   if (moduleNav) {
@@ -127,6 +131,10 @@
       }
       if (link.dataset.comingSoon === "Ingresos") {
         window.location.href = "admin.html?seccion=ingresos";
+        return;
+      }
+      if (link.dataset.comingSoon === "Auditoría") {
+        window.location.href = "admin.html?seccion=auditoria";
         return;
       }
       const feedback = document.querySelector("#adminFeedback");

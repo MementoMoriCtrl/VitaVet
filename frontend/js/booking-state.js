@@ -487,6 +487,9 @@ const syncBookingSelections = () => {
   const onlinePaymentSection = document.querySelector("#onlinePaymentSection");
   const clinicPaymentMessage = document.querySelector("#clinicPaymentMessage");
   const confirmBookingButton = document.querySelector("#confirmBookingButton");
+  const paymentResumeId = window.location.pathname.endsWith("/registro-pago.html")
+    ? new URLSearchParams(window.location.search).get("idCita") : null;
+  let paymentResumeReady = !paymentResumeId;
   const paymentAmount = document.querySelector("#paymentAmount");
   const paymentReference = document.querySelector("#paymentReference");
   const paymentInstructions = document.querySelector("#paymentInstructions");
@@ -703,6 +706,7 @@ const syncBookingSelections = () => {
 
   // Card values are validated and discarded in-browser; only the method reaches VitaVet.
   confirmBookingButton?.addEventListener("click", (event) => {
+    if (!paymentResumeReady) { event.preventDefault(); return; }
     const currentPayment = readBookingState();
     if (currentPayment.paymentType === "clinic") return;
     const selectedMethod = normalizePaymentMethod(currentPayment.paymentMethod) || "yape";
@@ -743,6 +747,7 @@ const syncBookingSelections = () => {
 
   let creatingAppointment = false;
   confirmBookingButton?.addEventListener("click", async (event) => {
+    if (!paymentResumeReady) { event.preventDefault(); return; }
     if (event.defaultPrevented) return;
     event.preventDefault();
     if (creatingAppointment) return;
@@ -791,7 +796,7 @@ const syncBookingSelections = () => {
       const service = Array.isArray(services)
         ? services.find((item) => Number(item.idServicio) === Number(currentBooking.idServicio))
         : null;
-      const servicePrice = Number(service?.precio);
+      let servicePrice = Number(service?.precio);
       if (!service || !Number.isFinite(servicePrice) || servicePrice < 0) {
         setBookingMessage(createMessage, "No se pudo verificar el precio actual del servicio. Inténtalo nuevamente.");
         return;
@@ -837,7 +842,7 @@ const syncBookingSelections = () => {
         throw new Error("La cita recuperada no coincide con las selecciones actuales.");
       }
 
-      const bookingWithAppointment = saveBookingState({
+      let bookingWithAppointment = saveBookingState({
         createdAppointment: appointment,
         idCita: Number(appointment.idCita),
         servicePrice,
@@ -852,7 +857,17 @@ const syncBookingSelections = () => {
 
       // También se consulta al reanudar tras recarga para no crear pagos duplicados.
       let payment = await findExistingPayment();
-      if (!payment) {
+      const normalizedExistingState = String(payment?.estado || "").trim().toUpperCase();
+      const unconfiguredPending = normalizedExistingState === "PENDIENTE"
+        && (!payment?.modalidad || String(payment.modalidad).toLowerCase() === "online")
+        && !payment?.metodo && !payment?.numeroOperacion && !payment?.comprobanteRef;
+      const rejectedWallet = normalizedExistingState === "RECHAZADO"
+        && ["yape", "plin"].includes(String(payment?.metodo || "").toLowerCase());
+      if (payment && Number.isFinite(Number(payment.monto))) {
+        servicePrice = Number(payment.monto);
+        bookingWithAppointment = saveBookingState({ servicePrice, price: `S/ ${servicePrice.toFixed(2)}` });
+      }
+      if (!payment || unconfiguredPending || rejectedWallet) {
         const paymentType = normalizePaymentMode(bookingWithAppointment.paymentType);
         const paymentMethod = paymentType === "clinic" ? "efectivo"
           : normalizePaymentMethod(bookingWithAppointment.paymentMethod) || "yape";
@@ -925,6 +940,84 @@ const syncBookingSelections = () => {
   if (paymentMethodButtons.length || onlinePaymentSection) syncPaymentInterface(state);
 
   updateBookingSummaries(state);
+
+  const resumePaymentForAppointment = async () => {
+    if (!paymentResumeId) return;
+    const button = confirmBookingButton;
+    if (button) button.setAttribute("aria-disabled", "true");
+    setBookingMessage(document.querySelector("#bookingCreateMessage"), "Cargando la cita y el pago pendiente…");
+    try {
+      if (!isValidBackendId(paymentResumeId)) throw new Error("La cita indicada no es válida.");
+      const token = sessionStorage.getItem("vitaVetToken");
+      if (!token) throw new Error("Tu sesión no es válida.");
+      const [appointment, payments, pets, services, veterinarians] = await Promise.all([
+        requestBookingApi(token, `/citas/${encodeURIComponent(paymentResumeId)}`),
+        requestBookingApi(token, "/pagos"),
+        requestBookingApi(token, "/mascotas"),
+        requestBookingApi(token, "/servicios"),
+        requestBookingApi(token, "/veterinarios")
+      ]);
+      const payment = Array.isArray(payments)
+        ? payments.find((item) => Number(item.idCita) === Number(paymentResumeId)) : null;
+      if (!appointment || Number(appointment.idCita) !== Number(paymentResumeId)
+          || !Array.isArray(pets) || !Array.isArray(services) || !Array.isArray(veterinarians)
+          || !payment || Number(payment.idCita) !== Number(paymentResumeId)) {
+        throw new Error("No se encontró el pago pendiente asociado a esta cita.");
+      }
+      if (String(appointment.estado || "").trim().toUpperCase() !== "PROGRAMADA") {
+        throw new Error("Solo puedes continuar el pago de una cita programada.");
+      }
+      const paymentState = String(payment.estado || "").trim().toUpperCase();
+      const unconfiguredPending = paymentState === "PENDIENTE"
+        && (!payment.modalidad || String(payment.modalidad).toLowerCase() === "online")
+        && !payment.metodo && !payment.numeroOperacion && !payment.comprobanteRef;
+      const rejectedWallet = paymentState === "RECHAZADO"
+        && ["yape", "plin"].includes(String(payment.metodo || "").toLowerCase());
+      if (!unconfiguredPending && !rejectedWallet) {
+        throw new Error("Este pago no necesita continuar el registro desde esta pantalla.");
+      }
+      const pet = pets.find((item) => Number(item.idMascota) === Number(appointment.idMascota));
+      const service = services.find((item) => Number(item.idServicio) === Number(appointment.idServicio));
+      const veterinarian = veterinarians.find((item) => Number(item.idVeterinario) === Number(appointment.idVeterinario));
+      const amount = Number(payment.monto);
+      if (!pet || !service || !veterinarian || !Number.isFinite(amount) || amount < 0) {
+        throw new Error("No se pudieron validar la mascota, el servicio o el importe de la cita.");
+      }
+      const date = formatApiDate(appointment.fecha, "");
+      const time = formatApiTime(appointment.hora, "");
+      if (!date || !time) throw new Error("La cita no tiene una fecha y hora válidas.");
+      const petAge = pet.edad != null ? formatBookingPetAge(pet.edad, pet.edadMeses) : "";
+      const petDescription = [pet.tipo, pet.raza, petAge].filter(Boolean).join(" · ") || "Mascota";
+      const veterinarianName = [veterinarian.nombre, veterinarian.apellido].filter(Boolean).join(" ")
+        || "Veterinario";
+      state = saveBookingState({
+        idMascota: Number(pet.idMascota), petName: pet.nombre, petDescription,
+        petImage: String(pet.tipo || "").toLowerCase().includes("gato") ? "nala.jpg" : "milo.jpg",
+        petPhotoUrl: pet.fotoUrl || "", idServicio: Number(service.idServicio),
+        service: service.nombre, serviceDescription: service.descripcion || "",
+        servicePrice: amount, price: `S/ ${amount.toFixed(2)}`,
+        idVeterinario: Number(veterinarian.idVeterinario), veterinarian: veterinarianName,
+        veterinarianSpecialty: veterinarian.especialidad || "Atención veterinaria",
+        date, time, timeAvailable: true, paymentType: "now",
+        paymentMethod: rejectedWallet ? String(payment.metodo).toLowerCase() : "yape",
+        idCita: Number(appointment.idCita), createdAppointment: appointment,
+        createdPayment: null, paymentError: undefined
+      });
+      restoreRadio("paymentType", "now");
+      syncPaymentInterface(state);
+      updateBookingSummaries(state);
+      if (operationInput) operationInput.value = "";
+      if (proofInput) proofInput.value = "";
+      const backLink = document.querySelector('a[href="registro-fecha-hora.html"]');
+      if (backLink) backLink.href = "pagos.html";
+      paymentResumeReady = true;
+      if (button) button.removeAttribute("aria-disabled");
+      setBookingMessage(document.querySelector("#bookingCreateMessage"), "Selecciona Yape o Plin para continuar con el pago pendiente.");
+    } catch (error) {
+      setBookingMessage(document.querySelector("#bookingCreateMessage"), error.message || "No se pudo cargar el pago pendiente.");
+    }
+  };
+  Promise.resolve().then(resumePaymentForAppointment);
 };
 
 const setBookingMessage = (element, text, loginLink = false) => {

@@ -29,3 +29,17 @@ test("Mis pagos usa los recursos autenticados del cliente y descarga PDF sin rut
   assert.match(script, /`\/pagos\/\$\{encodeURIComponent\(payment\.idPago\)\}\/pdf`/);
   assert.doesNotMatch(script, /comprobanteRef\s*\)|file:\/\/|[A-Z]:\\\\/);
 });
+
+test("pago pendiente de una cita programada mantiene su continuación con el texto actualizado", () => {
+  const payments = read("js/pagos-cliente.js");
+  const booking = read("js/booking-state.js");
+  assert.match(payments, /Continuar con Yape, Plin o tarjeta/);
+  assert.match(payments, /String\(payment\.modalidad\)\.toLowerCase\(\) === "online"/);
+  assert.match(booking, /String\(payment\.modalidad\)\.toLowerCase\(\) === "online"/);
+  assert.match(payments, /registro-pago\.html\?idCita=/);
+  assert.match(payments, /citaStatus === "PROGRAMADA"/);
+  assert.match(booking, /resumePaymentForAppointment/);
+  assert.match(booking, /requestBookingApi\(token, `\/citas\/\$\{encodeURIComponent\(paymentResumeId\)\}`\)/);
+  assert.match(booking, /unconfiguredPending/);
+  assert.match(booking, /requestBookingMultipart\(token, "\/pagos\/registrar", paymentForm\)/);
+});

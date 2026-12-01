@@ -119,11 +119,13 @@
     const fields = document.createElement("div");
     fields.className = "client-payment-fields";
     const service = cita ? context.services.get(Number(cita.idServicio)) : null;
+    const citaStatus = String(cita?.estado || "").trim().toUpperCase();
     appendField(fields, "Mascota", pet?.nombre || "No disponible");
     appendField(fields, "Servicio", service?.nombre || "No disponible");
     appendField(fields, "Fecha de la cita", dateLabel(cita?.fecha));
     appendField(fields, "Fecha del pago", dateTimeLabel(payment.fechaPago));
-    appendField(fields, "Método", `${methodLabel(payment.metodo)} · ${modalityLabel(payment.modalidad)}`);
+    appendField(fields, "Método", payment.metodo
+      ? `${methodLabel(payment.metodo)} · ${modalityLabel(payment.modalidad)}` : "Por elegir");
     appendField(fields, "Importe", amountLabel(payment.monto));
 
     const actions = document.createElement("div");
@@ -165,6 +167,24 @@
     pdfButton.textContent = "Descargar constancia PDF";
     pdfButton.addEventListener("click", () => downloadPdf(payment, pdfButton, feedback));
     actions.append(detailsButton, pdfButton);
+    const paymentState = String(payment.estado || "").trim().toUpperCase();
+    const unconfiguredPending = paymentState === "PENDIENTE"
+      && (!payment.modalidad || String(payment.modalidad).toLowerCase() === "online") && !payment.metodo
+      && !payment.numeroOperacion && !payment.comprobanteRef;
+    const rejectedWallet = paymentState === "RECHAZADO"
+      && ["yape", "plin"].includes(String(payment.metodo || "").toLowerCase());
+    if (citaStatus === "PROGRAMADA" && (unconfiguredPending || rejectedWallet)) {
+      const continueButton = document.createElement("a");
+      continueButton.className = "btn btn-primary";
+      continueButton.href = `registro-pago.html?idCita=${encodeURIComponent(payment.idCita)}`;
+      continueButton.textContent = rejectedWallet ? "Volver a enviar comprobante" : "Continuar con Yape, Plin o tarjeta";
+      actions.append(continueButton);
+    } else if (citaStatus === "CANCELADA") {
+      const cancelledNote = document.createElement("p");
+      cancelledNote.className = "client-payment-feedback";
+      cancelledNote.textContent = "La cita fue cancelada. El registro de pago se conserva y no se puede continuar el pago.";
+      actions.append(cancelledNote);
+    }
     body.append(heading, fields, actions, detail, feedback);
     card.append(body);
     return card;

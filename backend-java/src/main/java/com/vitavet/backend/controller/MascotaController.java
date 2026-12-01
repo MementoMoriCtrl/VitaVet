@@ -5,6 +5,8 @@ import com.vitavet.backend.repository.MascotaRepository;
 import com.vitavet.backend.security.JwtIdentity;
 import com.vitavet.backend.service.CatalogoService;
 import com.vitavet.backend.service.VeterinarioPhotoStorage;
+import com.vitavet.backend.service.AuditoriaService;
+import com.vitavet.backend.model.ResultadoAuditoria;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.http.ResponseEntity;
@@ -23,12 +25,14 @@ public class MascotaController {
     private final MascotaRepository mascotaRepository;
     private final CatalogoService catalogos;
     private final VeterinarioPhotoStorage photoStorage;
+    private final AuditoriaService auditoria;
 
     public MascotaController(MascotaRepository mascotaRepository, CatalogoService catalogos,
-                             VeterinarioPhotoStorage photoStorage) {
+                             VeterinarioPhotoStorage photoStorage, AuditoriaService auditoria) {
         this.mascotaRepository = mascotaRepository;
         this.catalogos = catalogos;
         this.photoStorage = photoStorage;
+        this.auditoria = auditoria;
     }
 
     @GetMapping
@@ -80,7 +84,9 @@ public class MascotaController {
         if (!JwtIdentity.isAdmin(jwt)) {
             mascota.setIdUsuario(JwtIdentity.userId(jwt));
         }
-        return mascotaRepository.save(mascota);
+        Mascota creada = mascotaRepository.save(mascota);
+        auditoria.registrar(jwt, "MASCOTAS", "CREAR", "Se registró una mascota.", "Mascota", creada.getIdMascota(), ResultadoAuditoria.EXITOSA, null, null);
+        return creada;
     }
 
     @PutMapping("/{id}")
@@ -101,7 +107,9 @@ public class MascotaController {
                     mascota.setSexo(datosMascota.getSexo());
                     mascota.setEdad(datosMascota.getEdad());
 
-                    return ResponseEntity.ok(mascotaRepository.save(mascota));
+                    Mascota actualizada = mascotaRepository.save(mascota);
+                    auditoria.registrar(jwt, "MASCOTAS", "MODIFICAR", "Se modificaron los datos de una mascota.", "Mascota", id, ResultadoAuditoria.EXITOSA, null, null);
+                    return ResponseEntity.ok(actualizada);
                 })
                 .orElse(ResponseEntity.notFound().build());
     }
@@ -111,6 +119,7 @@ public class MascotaController {
         return buscarPorIdentidad(id, jwt)
                 .map(mascota -> {
                     mascotaRepository.delete(mascota);
+                    auditoria.registrar(jwt, "MASCOTAS", "ELIMINAR", "Se eliminó una mascota.", "Mascota", id, ResultadoAuditoria.EXITOSA, null, null);
                     return ResponseEntity.noContent().<Void>build();
                 })
                 .orElse(ResponseEntity.notFound().build());

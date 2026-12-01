@@ -67,6 +67,14 @@ public class PagoRegistroService {
 
         Pago existing = pagos.findByIdCita(citaId).orElse(null);
         if (existing != null) {
+            if (isUnconfiguredPending(existing)) {
+                existing.setModalidad(normalizedMode);
+                existing.setMetodo(normalizedMethod);
+                existing.setNumeroOperacion(wallet ? operation : null);
+                existing.setFechaPago(LocalDateTime.now());
+                if (wallet) existing.setComprobanteRef(storage.store(comprobante).reference());
+                return pagos.save(existing);
+            }
             if (clinic && Objects.equals(existing.getModalidad(), normalizedMode)
                     && Objects.equals(existing.getMetodo(), normalizedMethod)
                     && existing.getNumeroOperacion() == null) return existing;
@@ -94,16 +102,11 @@ public class PagoRegistroService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "La cita ya tiene un pago registrado.");
         }
 
-        Servicio servicio = servicios.findById(cita.getIdServicio())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró el servicio de la cita."));
-        if (servicio.getPrecio() == null || !Double.isFinite(servicio.getPrecio()) || servicio.getPrecio() < 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "El servicio no tiene un importe válido.");
-        }
         Pago pago = new Pago();
         pago.setIdCita(citaId);
         pago.setModalidad(normalizedMode);
         pago.setMetodo(normalizedMethod);
-        pago.setMonto(BigDecimal.valueOf(servicio.getPrecio()).setScale(2, RoundingMode.HALF_UP).doubleValue());
+        pago.setMonto(importeServicio(cita.getIdServicio()));
         // Reuses the database's existing short state; receiptRef distinguishes online verification in the UI.
         // Reuse the existing persisted state for schema compatibility; the receipt
         // reference distinguishes online verification from an unpaid clinic payment.
@@ -116,5 +119,63 @@ public class PagoRegistroService {
             pago.setComprobanteRef(stored.reference());
         }
         return pagos.save(pago);
+    }
+
+    @Transactional
+    public Pago registrarPendienteAdministrativo(Integer citaId, Jwt jwt) {
+        if (!JwtIdentity.isAdmin(jwt)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo ADMIN puede registrar citas para otros clientes.");
+        }
+        Cita cita = citas.findByIdForUpdate(citaId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró la cita."));
+        Pago existing = pagos.findByIdCita(citaId).orElse(null);
+        if (existing != null) return existing;
+
+        Pago payment = new Pago();
+        payment.setIdCita(citaId);
+        payment.setModalidad("online");
+        payment.setMonto(importeServicio(cita.getIdServicio()));
+        payment.setEstado("Pendiente");
+        payment.setFechaPago(LocalDateTime.now());
+        return pagos.save(payment);
+    }
+
+    @Transactional
+    public void actualizarImportePendiente(Integer citaId, Jwt jwt) {
+        if (!JwtIdentity.isAdmin(jwt)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo ADMIN puede modificar esta cita.");
+        }
+        Cita cita = citas.findByIdForUpdate(citaId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró la cita."));
+        Pago existing = pagos.findByIdCita(citaId).orElse(null);
+        if (existing == null || existing.getIdPago() == null) return;
+        Pago payment = pagos.findByIdForUpdate(existing.getIdPago()).orElse(existing);
+        if (!isUnpaidWithoutProof(payment)) return;
+        payment.setMonto(importeServicio(cita.getIdServicio()));
+        pagos.save(payment);
+    }
+
+    private double importeServicio(Integer idServicio) {
+        Servicio servicio = servicios.findById(idServicio)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "No se encontró el servicio de la cita."));
+        if (servicio.getPrecio() == null || !Double.isFinite(servicio.getPrecio()) || servicio.getPrecio() < 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "El servicio no tiene un importe válido.");
+        }
+        return BigDecimal.valueOf(servicio.getPrecio()).setScale(2, RoundingMode.HALF_UP).doubleValue();
+    }
+
+    private static boolean isUnconfiguredPending(Pago payment) {
+        return payment != null && "PENDIENTE".equalsIgnoreCase(payment.getEstado())
+                && (payment.getModalidad() == null || "online".equalsIgnoreCase(payment.getModalidad()))
+                && payment.getMetodo() == null
+                && payment.getNumeroOperacion() == null && payment.getComprobanteRef() == null
+                && payment.getFechaVerificacion() == null && payment.getMotivoRechazo() == null;
+    }
+
+    private static boolean isUnpaidWithoutProof(Pago payment) {
+        return "PENDIENTE".equalsIgnoreCase(payment.getEstado())
+                && payment.getNumeroOperacion() == null && payment.getComprobanteRef() == null
+                && payment.getFechaVerificacion() == null && payment.getMotivoRechazo() == null;
     }
 }

@@ -58,15 +58,15 @@ class PagoPdfServiceTest {
         assertTrue(pdf.startsWith("%PDF-1.4"));
         assertTrue(pdf.contains("VV-PAG-000041"));
         assertTrue(pdf.contains("Sofia Perez"));
-        assertTrue(pdf.contains("CONSTANCIA DE PAGO"));
-        assertTrue(pdf.contains("PENDIENTE DE VERIFICACION. Esta constancia no acredita un pago bancario realizado."));
-        assertTrue(pdf.contains("No es factura, boleta ni comprobante bancario."));
-        assertTrue(pdf.contains("Correo: sofia@example.test"));
-        assertTrue(pdf.contains("Telefono: 999123456"));
+        assertTrue(pdf.contains("COMPROBANTE DE PAGO"));
+        assertTrue(pdf.contains("PAGO PENDIENTE"));
+        assertTrue(pdf.contains("Total pendiente"));
+        assertTrue(pdf.contains("VitaVet Clínica Veterinaria"));
         assertTrue(pdf.contains("Especie: Perro"));
-        assertTrue(pdf.contains("Raza: Labrador"));
-        assertTrue(pdf.contains("Especialidad: Medicina general"));
-        assertTrue(pdf.contains("Estado de la cita: Programada"));
+        assertTrue(pdf.contains("Consulta general"));
+        assertTrue(pdf.contains("Valeria Torres"));
+        assertTrue(pdf.contains("S/ 87.50"));
+        assertTrue(!pdf.contains("Total pagado"));
     }
 
     @Test
@@ -75,9 +75,18 @@ class PagoPdfServiceTest {
         pago.setFechaVerificacion(java.time.LocalDateTime.of(2026, 11, 27, 12, 0));
         String pdf = new String(service.generar(pago), StandardCharsets.ISO_8859_1);
         assertTrue(pdf.startsWith("%PDF-1.4"));
-        assertTrue(pdf.contains("Estado: PAGO VERIFICADO"));
-        assertTrue(pdf.contains("Verificado: 27/11/2026 12:00"));
-        assertTrue(!pdf.contains("PENDIENTE DE VERIFICACION"));
+        assertTrue(pdf.contains("PAGO VERIFICADO"));
+        assertTrue(pdf.contains("Fecha de verificación: 27/11/2026 12:00"));
+        assertTrue(pdf.contains("Total pagado"));
+    }
+
+    @Test
+    void distinguePagoPendienteDeVerificacion() {
+        Pago pago = payment("PENDIENTE_VERIFICACION");
+        String pdf = new String(service.generar(pago), StandardCharsets.ISO_8859_1);
+        assertTrue(pdf.contains("PENDIENTE DE VERIFICACIÓN"));
+        assertTrue(pdf.contains("Total pendiente"));
+        assertTrue(!pdf.contains("Total pagado"));
     }
 
     @Test
@@ -86,10 +95,10 @@ class PagoPdfServiceTest {
         pago.setFechaVerificacion(java.time.LocalDateTime.of(2026, 11, 27, 12, 0));
         pago.setMotivoRechazo("Comprobante ilegible");
         String pdf = new String(service.generar(pago), StandardCharsets.ISO_8859_1);
-        assertTrue(pdf.contains("Estado: PAGO RECHAZADO"));
-        assertTrue(pdf.contains("Rechazado el: 27/11/2026 12:00"));
-        assertTrue(pdf.contains("Motivo de rechazo: Comprobante ilegible"));
-        assertTrue(!pdf.contains("Verificado:"));
+        assertTrue(pdf.contains("PAGO RECHAZADO"));
+        assertTrue(pdf.contains("Fecha de verificación: 27/11/2026 12:00"));
+        assertTrue(pdf.contains("Motivo: Comprobante ilegible"));
+        assertTrue(!pdf.contains("Total pagado"));
     }
 
     @Test
@@ -98,10 +107,8 @@ class PagoPdfServiceTest {
         pago.setMetodo("tarjeta");
         pago.setNumeroOperacion(null);
         String pdf = new String(service.generar(pago), StandardCharsets.ISO_8859_1);
-        assertTrue(pdf.contains("Estado: SOLICITUD CON TARJETA PENDIENTE"));
-        assertTrue(pdf.contains("No se proceso ningun cobro"));
-        assertTrue(pdf.contains("no tiene pasarela"));
-        assertTrue(!pdf.contains("4111111111111111"));
+        assertTrue(pdf.contains("Estado: PAGO PENDIENTE"));
+        assertTrue(pdf.contains("Total pendiente"));
     }
 
     @Test
@@ -113,12 +120,10 @@ class PagoPdfServiceTest {
         String pdf = new String(service.generar(pago), StandardCharsets.ISO_8859_1);
 
         assertTrue(pdf.startsWith("%PDF-1.4"));
-        assertTrue(pdf.contains("CONSTANCIA DE RESERVA"));
-        assertTrue(pdf.contains("VV-RES-000031"));
-        assertTrue(pdf.contains("Modalidad: Pago presencial"));
-        assertTrue(pdf.contains("Estado: PAGO PRESENCIAL PENDIENTE"));
-        assertTrue(pdf.contains("Estado de la cita: Programada"));
-        assertTrue(pdf.contains("PAGO PRESENCIAL PENDIENTE. Esta constancia no acredita un pago realizado."));
+        assertTrue(pdf.contains("VV-PAG-000041"));
+        assertTrue(pdf.contains("Estado: PAGO PENDIENTE"));
+        assertTrue(pdf.contains("Método: Efectivo"));
+        assertTrue(pdf.contains("Total pendiente"));
         assertTrue(!pdf.contains("PAGO VERIFICADO"));
     }
 

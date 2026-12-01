@@ -1,16 +1,7 @@
 package com.vitavet.backend.service;
 
-import com.vitavet.backend.model.Cita;
-import com.vitavet.backend.model.Mascota;
-import com.vitavet.backend.model.Pago;
-import com.vitavet.backend.model.Servicio;
-import com.vitavet.backend.model.Usuario;
-import com.vitavet.backend.model.Veterinario;
-import com.vitavet.backend.repository.CitaRepository;
-import com.vitavet.backend.repository.MascotaRepository;
-import com.vitavet.backend.repository.ServicioRepository;
-import com.vitavet.backend.repository.UsuarioRepository;
-import com.vitavet.backend.repository.VeterinarioRepository;
+import com.vitavet.backend.model.*;
+import com.vitavet.backend.repository.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -18,17 +9,16 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.text.Normalizer;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
+import java.util.*;
 
-/** Minimal one-page PDF generation without a third-party payment or PDF service. */
+/** Generates a compact, paginated thermal-ticket style payment PDF. */
 @Service
 public class PagoPdfService {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
+    private static final int WIDTH = 300, PAGE_HEIGHT = 650, LEFT = 28, RIGHT = WIDTH - LEFT;
     private final CitaRepository citas;
     private final MascotaRepository mascotas;
     private final UsuarioRepository usuarios;
@@ -37,205 +27,167 @@ public class PagoPdfService {
 
     public PagoPdfService(CitaRepository citas, MascotaRepository mascotas, UsuarioRepository usuarios,
                           ServicioRepository servicios, VeterinarioRepository veterinarios) {
-        this.citas = citas;
-        this.mascotas = mascotas;
-        this.usuarios = usuarios;
-        this.servicios = servicios;
-        this.veterinarios = veterinarios;
+        this.citas = citas; this.mascotas = mascotas; this.usuarios = usuarios;
+        this.servicios = servicios; this.veterinarios = veterinarios;
     }
 
     public byte[] generar(Pago pago) {
-        Cita cita = citas.findById(pago.getIdCita())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró la cita del pago."));
-        Mascota mascota = mascotas.findById(cita.getIdMascota())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró la mascota de la cita."));
-        Usuario usuario = usuarios.findById(mascota.getIdUsuario())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró el cliente del pago."));
-        Servicio servicio = servicios.findById(cita.getIdServicio())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró el servicio de la cita."));
-        Veterinario veterinario = veterinarios.findById(cita.getIdVeterinario())
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró el veterinario de la cita."));
+        Cita cita = citas.findById(pago.getIdCita()).orElseThrow(() -> missing("cita"));
+        Mascota mascota = mascotas.findById(cita.getIdMascota()).orElseThrow(() -> missing("mascota de la cita"));
+        Usuario cliente = usuarios.findById(mascota.getIdUsuario()).orElseThrow(() -> missing("cliente del pago"));
+        Servicio servicio = servicios.findById(cita.getIdServicio()).orElseThrow(() -> missing("servicio de la cita"));
+        Veterinario veterinario = veterinarios.findById(cita.getIdVeterinario()).orElseThrow(() -> missing("veterinario de la cita"));
 
-        String state = paymentStateLabel(pago);
-        boolean reservationCertificate = isClinicReservation(pago);
-        List<String> lines = new ArrayList<>(List.of(
-                reservationCertificate ? "CONSTANCIA DE RESERVA" : "CONSTANCIA DE PAGO",
-                "Documento administrativo. No es factura, boleta ni comprobante bancario.",
-                "Código del documento: " + (reservationCertificate
-                        ? String.format(Locale.ROOT, "VV-RES-%06d", cita.getIdCita())
-                        : String.format(Locale.ROOT, "VV-PAG-%06d", pago.getIdPago())),
-                "Fecha y hora de emisión: " + DATE.format(LocalDateTime.now()),
-                "@IDENTIFICACION",
-                "ID de pago: " + value(pago.getIdPago() == null ? null : String.valueOf(pago.getIdPago())),
-                "ID de cita: " + value(String.valueOf(cita.getIdCita())),
-                "@CLIENTE",
-                "Nombre: " + usuario.getNombre() + " " + usuario.getApellido(),
-                "Correo: " + value(usuario.getCorreo()),
-                "Teléfono: " + value(usuario.getTelefono()),
-                "@MASCOTA",
-                "ID de mascota: " + value(String.valueOf(mascota.getIdMascota())),
-                "Nombre: " + value(mascota.getNombre()),
-                "Especie: " + value(mascota.getTipo()),
-                "Raza: " + value(mascota.getRaza()),
-                "@CITA",
-                "Servicio veterinario: " + value(servicio.getNombre()),
-                "Veterinario: " + veterinario.getNombre() + " " + veterinario.getApellido(),
-                "Especialidad: " + value(veterinario.getEspecialidad()),
-                "Fecha y hora de atención: " + cita.getFecha() + " " + cita.getHora(),
-                "Estado de la cita: " + value(cita.getEstado()),
-                "@PAGO",
-                "Modalidad: " + modalityLabel(pago.getModalidad()),
-                "Método: " + paymentMethodLabel(pago.getMetodo()),
-                "Número de operación: " + value(pago.getNumeroOperacion()),
-                String.format(Locale.ROOT, "Importe: S/ %.2f", pago.getMonto() == null ? 0 : pago.getMonto()),
-                "Fecha de registro: " + (pago.getFechaPago() == null ? "No disponible" : DATE.format(pago.getFechaPago())),
-                "Estado: " + state
-        ));
-        if ("PENDIENTE_VERIFICACION".equalsIgnoreCase(pago.getEstado())
-                || "PENDIENTE".equalsIgnoreCase(pago.getEstado())) {
-            if ("tarjeta".equalsIgnoreCase(pago.getMetodo())) {
-                lines.add("SOLICITUD CON TARJETA PENDIENTE. No se procesó ningún cobro; VitaVet no tiene pasarela integrada.");
-            } else if ("efectivo".equalsIgnoreCase(pago.getMetodo())) {
-                lines.add("PAGO PRESENCIAL PENDIENTE. Esta constancia no acredita un pago realizado.");
-            } else {
-                lines.add("PENDIENTE DE VERIFICACIÓN. Esta constancia no acredita un pago bancario realizado.");
-            }
-        }
-        if (pago.getFechaVerificacion() != null) {
-            if ("VERIFICADO".equalsIgnoreCase(pago.getEstado())) {
-                lines.add("Verificado: " + DATE.format(pago.getFechaVerificacion()));
-            } else if ("RECHAZADO".equalsIgnoreCase(pago.getEstado())) {
-                lines.add("Rechazado el: " + DATE.format(pago.getFechaVerificacion()));
-            }
-        }
-        if (pago.getMotivoRechazo() != null && !pago.getMotivoRechazo().isBlank()) {
-            lines.add("Motivo de rechazo: " + pago.getMotivoRechazo());
-        }
-        return buildPdf(lines);
+        List<Row> rows = new ArrayList<>();
+        rows.add(Row.center("VV", 11, true, false));
+        rows.add(Row.center("VitaVet", 22, true, true));
+        rows.add(Row.center("CLÍNICA VETERINARIA", 9, true, false));
+        rows.add(Row.center("COMPROBANTE DE PAGO", 13, true, false));
+        rows.add(Row.center(String.format(Locale.ROOT, "N.° VV-PAG-%06d", pago.getIdPago()), 9, false, false));
+        rows.add(Row.center("Emisión: " + DATE.format(LocalDateTime.now(ZoneId.of("America/Lima"))), 8, false, false));
+        rows.add(Row.rule());
+        rows.add(Row.heading("DATOS DE LA CLÍNICA"));
+        rows.add(Row.text("VitaVet Clínica Veterinaria"));
+        rows.add(Row.text("Lima, Perú"));
+        rows.add(Row.rule());
+        rows.add(Row.heading("DATOS DEL CLIENTE"));
+        rows.add(Row.text("Cliente: " + clean(cliente.getNombre() + " " + cliente.getApellido())));
+        rows.add(Row.text("Mascota: " + value(mascota.getNombre())));
+        rows.add(Row.text("Especie: " + value(mascota.getTipo())));
+        rows.add(Row.rule());
+        rows.add(Row.heading("DETALLE DE LA ATENCIÓN"));
+        rows.add(Row.text("Código de cita: " + value(cita.getIdCita())));
+        rows.add(Row.text("Servicio: " + value(servicio.getNombre())));
+        rows.add(Row.text("Veterinario: " + clean(veterinario.getNombre() + " " + veterinario.getApellido())));
+        rows.add(Row.text("Cita: " + cita.getFecha() + " " + cita.getHora()));
+        rows.add(Row.rule());
+        rows.add(Row.heading("RESUMEN ECONÓMICO (S/)"));
+        rows.add(Row.amount("Importe del servicio", money(servicio.getPrecio() == null ? pago.getMonto() : servicio.getPrecio()), false));
+        boolean verified = "VERIFICADO".equalsIgnoreCase(pago.getEstado());
+        rows.add(Row.amount(verified ? "Total pagado" : "Total pendiente", money(pago.getMonto()), true));
+        rows.add(Row.rule());
+        rows.add(Row.heading("INFORMACIÓN DEL PAGO"));
+        rows.add(Row.text("Método: " + paymentMethodLabel(pago.getMetodo())));
+        if (present(pago.getNumeroOperacion())) rows.add(Row.text("Operación: " + pago.getNumeroOperacion()));
+        rows.add(Row.text("Fecha del pago: " + (pago.getFechaPago() == null ? "No disponible" : DATE.format(pago.getFechaPago()))));
+        rows.add(Row.text("Estado: " + paymentStateLabel(pago)));
+        if (pago.getFechaVerificacion() != null)
+            rows.add(Row.text("Fecha de verificación: " + DATE.format(pago.getFechaVerificacion())));
+        if ("RECHAZADO".equalsIgnoreCase(pago.getEstado()) && present(pago.getMotivoRechazo()))
+            rows.add(Row.text("Motivo: " + pago.getMotivoRechazo()));
+        rows.add(Row.rule());
+        rows.add(Row.center("¡Gracias por confiar en VitaVet!", 9, true, false));
+        rows.add(Row.center("El bienestar de tu mascota es nuestra prioridad.", 8, false, false));
+        return buildPdf(rows);
     }
 
-    private static byte[] buildPdf(List<String> lines) {
-        try {
-            StringBuilder stream = new StringBuilder();
-            stream.append("0.08 0.36 0.28 rg 50 735 42 42 re f\n");
-            stream.append("1 1 1 rg\n");
-            stream.append("BT /F1 18 Tf 59 749 Td (VV) Tj ET\n");
-            stream.append("0.08 0.36 0.28 rg\n");
-            stream.append("BT /F1 22 Tf 105 752 Td (VitaVet) Tj ET\n");
-            stream.append("0.08 0.36 0.28 RG 50 720 m 545 720 l S\n");
-            List<String> printableLines = new ArrayList<>();
-            for (String line : lines) {
-                if (line.startsWith("@")) printableLines.add(line);
-                else printableLines.addAll(wrap(List.of(line), 88));
-            }
-            int y = 690;
-            for (int index = 0; index < printableLines.size(); index++) {
-                String line = printableLines.get(index);
-                if (line.startsWith("@")) {
-                    stream.append("0.08 0.36 0.28 rg BT /F2 11 Tf 50 ").append(y).append(" Td (")
-                            .append(escape(line.substring(1))).append(") Tj ET\n0 0 0 rg\n");
-                    y -= 20;
-                    continue;
-                }
-                int size = index == 0 ? 18 : 10;
-                stream.append("BT /F1 ").append(size).append(" Tf 50 ").append(y).append(" Td (")
-                        .append(escape(ascii(line))).append(") Tj ET\n");
-                y -= index == 0 ? 30 : 16;
-            }
-            stream.append("0.5 0.5 0.5 rg\nBT /F1 9 Tf 50 60 Td (Documento informativo generado por VitaVet.) Tj ET\n");
-            byte[] content = stream.toString().getBytes(StandardCharsets.ISO_8859_1);
+    private static ResponseStatusException missing(String entity) {
+        return new ResponseStatusException(HttpStatus.NOT_FOUND, "No se encontró " + entity + ".");
+    }
 
-            List<byte[]> objects = List.of(
-                    bytes("<< /Type /Catalog /Pages 2 0 R >>"),
-                    bytes("<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
-                    bytes("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>"),
-                    bytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"),
-                    bytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"),
-                    concat(bytes("<< /Length " + content.length + " >>\nstream\n"), content, bytes("endstream"))
-            );
-            ByteArrayOutputStream pdf = new ByteArrayOutputStream();
-            pdf.write(bytes("%PDF-1.4\n%VitaVet\n"));
-            List<Integer> offsets = new ArrayList<>();
-            offsets.add(0);
-            for (int index = 0; index < objects.size(); index++) {
-                offsets.add(pdf.size());
-                pdf.write(bytes((index + 1) + " 0 obj\n"));
-                pdf.write(objects.get(index));
-                pdf.write(bytes("\nendobj\n"));
+    private static byte[] buildPdf(List<Row> input) {
+        try {
+            List<Row> rows = new ArrayList<>();
+            for (Row row : input) {
+                if (row.kind == Kind.RULE) { rows.add(row); continue; }
+                if (row.kind == Kind.AMOUNT) {
+                    List<String> labels = wrap(row.left, 25), values = wrap(row.right, 13);
+                    int count = Math.max(labels.size(), values.size());
+                    for (int i = 0; i < count; i++) rows.add(Row.amount(i < labels.size() ? labels.get(i) : "", i < values.size() ? values.get(i) : "", row.bold));
+                } else {
+                    for (String part : wrap(row.text, row.center ? 39 : 42)) rows.add(new Row(row.kind, part, "", row.size, row.bold, row.center));
+                }
             }
-            int xref = pdf.size();
-            pdf.write(bytes("xref\n0 " + (objects.size() + 1) + "\n0000000000 65535 f \n"));
-            for (int index = 1; index < offsets.size(); index++) {
-                pdf.write(bytes(String.format("%010d 00000 n \n", offsets.get(index))));
+            List<List<Row>> pages = new ArrayList<>(); List<Row> page = new ArrayList<>(); int used = 0;
+            for (Row row : rows) {
+                int height = row.kind == Kind.RULE ? 12 : (row.kind == Kind.HEADING ? 19 : row.size + 7);
+                if (used + height > PAGE_HEIGHT - 55 && !page.isEmpty()) { pages.add(page); page = new ArrayList<>(); used = 0; }
+                page.add(row); used += height;
             }
+            if (!page.isEmpty()) pages.add(page);
+
+            List<byte[]> objects = new ArrayList<>();
+            objects.add(bytes("<< /Type /Catalog /Pages 2 0 R >>"));
+            StringBuilder kids = new StringBuilder();
+            for (int i = 0; i < pages.size(); i++) kids.append(3 + i * 2).append(" 0 R ");
+            objects.add(bytes("<< /Type /Pages /Kids [" + kids + "] /Count " + pages.size() + " >>"));
+            for (int i = 0; i < pages.size(); i++) {
+                int pageObj = 3 + i * 2, streamObj = pageObj + 1;
+                objects.add(bytes("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 " + WIDTH + " " + PAGE_HEIGHT + "] /Resources << /Font << /F1 " + (3 + pages.size() * 2) + " 0 R /F2 " + (4 + pages.size() * 2) + " 0 R >> >> /Contents " + streamObj + " 0 R >>"));
+                byte[] stream = render(pages.get(i), i + 1, pages.size());
+                objects.add(concat(bytes("<< /Length " + stream.length + " >>\nstream\n"), stream, bytes("endstream")));
+            }
+            objects.add(bytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"));
+            objects.add(bytes("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"));
+            ByteArrayOutputStream pdf = new ByteArrayOutputStream(); pdf.write(bytes("%PDF-1.4\n%VitaVet\n"));
+            List<Integer> offsets = new ArrayList<>(); offsets.add(0);
+            for (int i = 0; i < objects.size(); i++) { offsets.add(pdf.size()); pdf.write(bytes((i + 1) + " 0 obj\n")); pdf.write(objects.get(i)); pdf.write(bytes("\nendobj\n")); }
+            int xref = pdf.size(); pdf.write(bytes("xref\n0 " + (objects.size() + 1) + "\n0000000000 65535 f \n"));
+            for (int i = 1; i < offsets.size(); i++) pdf.write(bytes(String.format(Locale.ROOT, "%010d 00000 n \n", offsets.get(i))));
             pdf.write(bytes("trailer\n<< /Size " + (objects.size() + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF"));
             return pdf.toByteArray();
-        } catch (IOException exception) {
-            throw new IllegalStateException("No se pudo generar el comprobante PDF.", exception);
-        }
+        } catch (IOException e) { throw new IllegalStateException("No se pudo generar el comprobante PDF.", e); }
     }
 
-    private static String ascii(String text) {
-        return Normalizer.normalize(text, Normalizer.Form.NFD).replaceAll("\\p{M}+", "")
-                .replaceAll("[^\\x20-\\x7E]", "?");
-    }
-    private static List<String> wrap(List<String> lines, int width) {
-        List<String> result = new ArrayList<>();
-        for (String line : lines) {
-            String remaining = ascii(line);
-            while (remaining.length() > width) {
-                int split = remaining.lastIndexOf(' ', width);
-                if (split <= 0) split = width;
-                result.add(remaining.substring(0, split));
-                remaining = remaining.substring(split).stripLeading();
+    private static byte[] render(List<Row> rows, int pageNumber, int pageCount) {
+        StringBuilder s = new StringBuilder("1 1 1 rg 0 0 300 650 re f\n0.07 0.32 0.25 rg\n");
+        int y = 625;
+        for (Row row : rows) {
+            if (row.kind == Kind.RULE) { s.append("0.72 0.82 0.78 RG 28 ").append(y).append(" m 272 ").append(y).append(" l S\n0.07 0.32 0.25 rg\n"); y -= 12; continue; }
+            if (row.kind == Kind.HEADING) { s.append("0.07 0.32 0.25 rg\n"); draw(s, row.text, LEFT, y, 9, true); y -= 19; continue; }
+            if (row.kind == Kind.AMOUNT) {
+                draw(s, row.left, LEFT, y, row.bold ? 11 : 9, row.bold);
+                draw(s, row.right, RIGHT - Math.min(65, row.right.length() * 6), y, row.bold ? 12 : 9, row.bold); y -= row.bold ? 20 : 16; continue;
             }
-            result.add(remaining);
+            int x = row.center ? (int)Math.max(LEFT, (WIDTH - row.text.length() * row.size * 0.52) / 2) : LEFT;
+            draw(s, row.text, (int)x, y, row.size, row.bold); y -= row.size + 7;
         }
-        return result;
+        if (pageCount > 1) { s.append("0.4 0.4 0.4 rg\n"); draw(s, "Página " + pageNumber + " de " + pageCount, LEFT, 18, 8, false); }
+        return s.toString().getBytes(StandardCharsets.ISO_8859_1);
     }
+    private static void draw(StringBuilder s, String text, int x, int y, int size, boolean bold) {
+        s.append("BT /F").append(bold ? "2" : "1").append(' ').append(size).append(" Tf ").append(x).append(' ').append(y).append(" Td (").append(escape(ascii(text))).append(") Tj ET\n");
+    }
+    private static List<String> wrap(String text, int width) {
+        String remaining = ascii(text); List<String> out = new ArrayList<>();
+        while (remaining.length() > width) { int split = remaining.lastIndexOf(' ', width); if (split < 1) split = width; out.add(remaining.substring(0, split)); remaining = remaining.substring(split).stripLeading(); }
+        out.add(remaining); return out;
+    }
+    private static String ascii(String text) {
+        StringBuilder safe = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) { char c = text.charAt(i); safe.append(c >= 0x20 && c <= 0xFF ? c : '?'); }
+        return safe.toString();
+    }
+    private static byte[] bytes(String text) { return text.getBytes(StandardCharsets.ISO_8859_1); }
+    private static byte[] concat(byte[] a, byte[] b, byte[] c) { byte[] out = new byte[a.length+b.length+c.length]; System.arraycopy(a,0,out,0,a.length); System.arraycopy(b,0,out,a.length,b.length); System.arraycopy(c,0,out,a.length+b.length,c.length); return out; }
     private static String escape(String text) { return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)"); }
-    private static String value(String text) { return text == null || text.isBlank() ? "No disponible" : text; }
+    private static String money(Double amount) { return String.format(Locale.ROOT, "S/ %.2f", amount == null ? 0d : amount); }
+    private static String clean(String value) { return value == null || value.isBlank() ? "No disponible" : value.trim(); }
+    private static String value(Object value) { return value == null || value.toString().isBlank() ? "No disponible" : value.toString(); }
+    private static boolean present(String value) { return value != null && !value.isBlank(); }
     private static String paymentStateLabel(Pago pago) {
         String state = pago.getEstado() == null ? "" : pago.getEstado().trim().toUpperCase(Locale.ROOT);
-        if (state.equals("VERIFICADO")) return "PAGO VERIFICADO";
-        if (state.equals("RECHAZADO")) return "PAGO RECHAZADO";
-        if (state.equals("PENDIENTE") || state.equals("PENDIENTE_VERIFICACION")) {
-            if ("efectivo".equalsIgnoreCase(pago.getMetodo())) return "PAGO PRESENCIAL PENDIENTE";
-            if ("tarjeta".equalsIgnoreCase(pago.getMetodo())) return "SOLICITUD CON TARJETA PENDIENTE";
-            return "PENDIENTE DE VERIFICACIÓN";
-        }
-        return value(pago.getEstado());
-    }
-    private static boolean isClinicReservation(Pago pago) {
-        String state = pago.getEstado() == null ? "" : pago.getEstado().trim().toUpperCase(Locale.ROOT);
-        return "presencial".equalsIgnoreCase(pago.getModalidad())
-                && "efectivo".equalsIgnoreCase(pago.getMetodo())
-                && (state.equals("PENDIENTE") || state.equals("PENDIENTE_VERIFICACION"));
-    }
-    private static String modalityLabel(String modality) {
-        if (modality == null) return "No disponible";
-        return switch (modality.toLowerCase(Locale.ROOT)) {
-            case "online" -> "Pago en línea";
-            case "presencial" -> "Pago presencial";
-            default -> modality;
+        return switch (state) {
+            case "VERIFICADO" -> "PAGO VERIFICADO";
+            case "RECHAZADO" -> "PAGO RECHAZADO";
+            case "PENDIENTE_VERIFICACION" -> "PENDIENTE DE VERIFICACIÓN";
+            case "PENDIENTE" -> "PAGO PENDIENTE";
+            default -> clean(pago.getEstado());
         };
     }
     private static String paymentMethodLabel(String method) {
         if (method == null) return "No disponible";
-        return switch (method.toLowerCase(Locale.ROOT)) {
-            case "yape" -> "Yape";
-            case "plin" -> "Plin";
-            case "tarjeta" -> "Tarjeta";
-            case "efectivo" -> "Efectivo";
-            default -> method;
-        };
+        return switch (method.toLowerCase(Locale.ROOT)) { case "yape" -> "Yape"; case "plin" -> "Plin"; case "tarjeta" -> "Tarjeta"; case "efectivo" -> "Efectivo"; default -> method; };
     }
-    private static byte[] bytes(String value) { return value.getBytes(StandardCharsets.ISO_8859_1); }
-    private static byte[] concat(byte[] first, byte[] second, byte[] third) {
-        byte[] result = new byte[first.length + second.length + third.length];
-        System.arraycopy(first, 0, result, 0, first.length);
-        System.arraycopy(second, 0, result, first.length, second.length);
-        System.arraycopy(third, 0, result, first.length + second.length, third.length);
-        return result;
+    private enum Kind { TEXT, HEADING, AMOUNT, RULE }
+    private static final class Row {
+        final Kind kind; final String text, left, right; final int size; final boolean bold, center;
+        Row(Kind kind, String text, String left, int size, boolean bold, boolean center) { this.kind=kind; this.text=text; this.left=left; this.right=""; this.size=size; this.bold=bold; this.center=center; }
+        private Row(String left, String right, boolean bold) { this.kind=Kind.AMOUNT; this.text=""; this.left=left; this.right=right; this.size=9; this.bold=bold; this.center=false; }
+        static Row center(String text,int size,boolean bold,boolean unused) { return new Row(Kind.TEXT,text,"",size,bold,true); }
+        static Row text(String text) { return new Row(Kind.TEXT,text,"",9,false,false); }
+        static Row heading(String text) { return new Row(Kind.HEADING,text,"",9,true,false); }
+        static Row amount(String left,String right,boolean bold) { return new Row(left,right,bold); }
+        static Row rule() { return new Row(Kind.RULE,"","",0,false,false); }
     }
 }

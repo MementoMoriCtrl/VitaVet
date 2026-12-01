@@ -1,6 +1,7 @@
 package com.vitavet.backend.security;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -32,6 +33,7 @@ import com.vitavet.backend.repository.PagoRepository;
 import com.vitavet.backend.repository.ServicioRepository;
 import com.vitavet.backend.repository.UsuarioRepository;
 import com.vitavet.backend.repository.VeterinarioRepository;
+import com.vitavet.backend.service.AuditoriaService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -46,6 +48,7 @@ import org.springframework.security.oauth2.jwt.JwtEncoderParameters;
 import org.springframework.security.oauth2.jwt.JwsHeader;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.data.domain.Page;
 import org.mockito.ArgumentCaptor;
 
 @SpringBootTest(properties = {
@@ -60,6 +63,10 @@ import org.mockito.ArgumentCaptor;
 @AutoConfigureMockMvc
 class AuthorizationIntegrationTest {
 
+    // This suite intentionally excludes JPA infrastructure; keep audit side effects mocked.
+    @MockitoBean
+    private AuditoriaService auditoria;
+
     @MockitoBean
     private com.vitavet.backend.repository.OpcionCatalogoRepository opcionesCatalogo;
 
@@ -67,6 +74,16 @@ class AuthorizationIntegrationTest {
     void catalogosExistentes() {
         when(opcionesCatalogo.existsByCategoriaAndEtiqueta("tipo_animal", "Perro")).thenReturn(true);
         when(opcionesCatalogo.existsByCategoriaAndEtiqueta("sexo", "Hembra")).thenReturn(true);
+    }
+
+    @Test
+    void informesAuditoriaSoloEstanDisponiblesParaAdmin() throws Exception {
+        mockMvc.perform(get("/api/auditoria")).andExpect(status().isUnauthorized());
+        mockMvc.perform(get("/api/auditoria").header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                .andExpect(status().isForbidden());
+        when(auditoria.listar(any(), any(), any(), any(), any(), any(), eq(0), eq(25))).thenReturn(Page.empty());
+        mockMvc.perform(get("/api/auditoria").header("Authorization", bearer(token(6, Rol.ADMIN))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty());
     }
 
     @Test
@@ -728,9 +745,23 @@ class AuthorizationIntegrationTest {
         String token = token(6, Rol.ADMIN);
         when(mascotaRepository.existsById(99)).thenReturn(true);
         when(veterinarioRepository.findByIdForUpdate(1)).thenReturn(Optional.of(veterinarioParaReserva()));
-        when(servicioRepository.findById(1)).thenReturn(Optional.of(servicioParaReserva()));
+        Servicio service = servicioParaReserva();
+        service.setPrecio(87.50);
+        when(servicioRepository.findById(1)).thenReturn(Optional.of(service));
         when(citaRepository.findIntervalosProgramados(1, LocalDate.parse("2027-01-15"), null)).thenReturn(List.of());
-        when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> invocation.getArgument(0));
+        Cita savedAppointment = cita(71, 99, "Programada");
+        when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> {
+            Cita saved = invocation.getArgument(0);
+            saved.setIdCita(71);
+            return saved;
+        });
+        when(citaRepository.findByIdForUpdate(71)).thenReturn(Optional.of(savedAppointment));
+        when(pagoRepository.findByIdCita(71)).thenReturn(Optional.empty());
+        when(pagoRepository.save(any(Pago.class))).thenAnswer(invocation -> {
+            Pago payment = invocation.getArgument(0);
+            payment.setIdPago(91);
+            return payment;
+        });
 
         mockMvc.perform(post("/api/citas").header("Authorization", bearer(token))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -740,6 +771,74 @@ class AuthorizationIntegrationTest {
                 .andExpect(jsonPath("$.estado").value("Programada"));
 
         verify(mascotaRepository, never()).existsByIdMascotaAndIdUsuario(any(), any());
+        ArgumentCaptor<Pago> paymentCaptor = ArgumentCaptor.forClass(Pago.class);
+        verify(pagoRepository).save(paymentCaptor.capture());
+        Pago payment = paymentCaptor.getValue();
+        org.junit.jupiter.api.Assertions.assertEquals(71, payment.getIdCita());
+        org.junit.jupiter.api.Assertions.assertEquals(87.50, payment.getMonto());
+        org.junit.jupiter.api.Assertions.assertEquals("Pendiente", payment.getEstado());
+        org.junit.jupiter.api.Assertions.assertEquals("online", payment.getModalidad());
+        org.junit.jupiter.api.Assertions.assertNull(payment.getMetodo());
+        org.junit.jupiter.api.Assertions.assertNull(payment.getNumeroOperacion());
+        org.junit.jupiter.api.Assertions.assertNull(payment.getComprobanteRef());
+    }
+
+    @Test
+    void pagosDeCitasCreadasPorAdminSoloAparecenAlClienteDeCadaMascota() throws Exception {
+        java.util.Map<Integer, Cita> appointments = new java.util.HashMap<>();
+        java.util.Map<Integer, Pago> payments = new java.util.HashMap<>();
+        java.util.Map<Integer, Integer> ownerByPet = java.util.Map.of(21, 8, 22, 9);
+        java.util.concurrent.atomic.AtomicInteger nextAppointmentId = new java.util.concurrent.atomic.AtomicInteger(500);
+        java.util.concurrent.atomic.AtomicInteger nextPaymentId = new java.util.concurrent.atomic.AtomicInteger(600);
+        when(mascotaRepository.existsById(21)).thenReturn(true);
+        when(mascotaRepository.existsById(22)).thenReturn(true);
+        when(veterinarioRepository.findByIdForUpdate(1)).thenReturn(Optional.of(veterinarioParaReserva()));
+        Servicio service = servicioParaReserva();
+        service.setPrecio(72.40);
+        when(servicioRepository.findById(1)).thenReturn(Optional.of(service));
+        when(citaRepository.findIntervalosProgramados(1, LocalDate.parse("2027-01-16"), null)).thenReturn(List.of());
+        when(citaRepository.save(any(Cita.class))).thenAnswer(invocation -> {
+            Cita appointment = invocation.getArgument(0);
+            appointment.setIdCita(nextAppointmentId.incrementAndGet());
+            appointments.put(appointment.getIdCita(), appointment);
+            return appointment;
+        });
+        when(citaRepository.findByIdForUpdate(org.mockito.ArgumentMatchers.anyInt())).thenAnswer(invocation ->
+                Optional.ofNullable(appointments.get(invocation.getArgument(0))));
+        when(pagoRepository.findByIdCita(org.mockito.ArgumentMatchers.anyInt())).thenAnswer(invocation ->
+                payments.values().stream().filter(payment -> payment.getIdCita().equals(invocation.getArgument(0)))
+                        .findFirst());
+        when(pagoRepository.save(any(Pago.class))).thenAnswer(invocation -> {
+            Pago payment = invocation.getArgument(0);
+            payment.setIdPago(nextPaymentId.incrementAndGet());
+            payments.put(payment.getIdCita(), payment);
+            return payment;
+        });
+        when(pagoRepository.findAllByUsuarioId(8)).thenAnswer(invocation -> payments.values().stream()
+                .filter(payment -> ownerByPet.get(appointments.get(payment.getIdCita()).getIdMascota()) == 8).toList());
+        when(pagoRepository.findAllByUsuarioId(9)).thenAnswer(invocation -> payments.values().stream()
+                .filter(payment -> ownerByPet.get(appointments.get(payment.getIdCita()).getIdMascota()) == 9).toList());
+
+        for (int petId : List.of(21, 22)) {
+            mockMvc.perform(post("/api/citas").header("Authorization", bearer(token(6, Rol.ADMIN)))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"idMascota\":" + petId + ",\"idVeterinario\":1,\"idServicio\":1,\"fecha\":\"2027-01-16\",\"hora\":\"12:00:00\"}"))
+                    .andExpect(status().isOk());
+        }
+
+        mockMvc.perform(get("/api/pagos").header("Authorization", bearer(token(8, Rol.CLIENTE))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].idCita").value(501))
+                .andExpect(jsonPath("$[0].monto").value(72.40))
+                .andExpect(jsonPath("$[0].estado").value("Pendiente"));
+        mockMvc.perform(get("/api/pagos").header("Authorization", bearer(token(9, Rol.CLIENTE))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].idCita").value(502));
+        org.junit.jupiter.api.Assertions.assertEquals(2, payments.size());
+        org.junit.jupiter.api.Assertions.assertEquals(2, payments.values().stream()
+                .map(Pago::getIdCita).distinct().count());
     }
 
     @Test
